@@ -8,7 +8,7 @@
     <!-- Build all target frameworks of the CLI program. -->
     <!-- Also publish NativeAOT binaries for it for specific target frameworks. -->
     <MultiRIDProjectReference Include="Nerdbank.Zcash.Cli\Nerdbank.Zcash.Cli.csproj" Publish="false" />
-    <MultiRIDProjectReference Include="Nerdbank.Zcash.Cli\Nerdbank.Zcash.Cli.csproj" TargetFramework="net10.0" />
-    <MultiRIDProjectReference Include="Nerdbank.Zcash.Cli\Nerdbank.Zcash.Cli.csproj" TargetFramework="net10.0-windows" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <MultiRIDProjectReference Include="Nerdbank.Zcash.Cli\Nerdbank.Zcash.Cli.csproj" TargetFramework="net11.0" />
+    <MultiRIDProjectReference Include="Nerdbank.Zcash.Cli\Nerdbank.Zcash.Cli.csproj" TargetFramework="net11.0-windows" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
   </ItemGroup>
 </Project>

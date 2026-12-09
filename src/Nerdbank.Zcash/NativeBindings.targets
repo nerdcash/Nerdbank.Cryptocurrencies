@@ -5,6 +5,7 @@
     <RustConfiguration>$(Configuration.ToLower())</RustConfiguration>
 
     <IsMobileAppProject Condition="'$(IncludeAndroidBinaries)'=='true' or '$(IncludeiOSBinaries)'=='true'">true</IsMobileAppProject>
+    <IsIosTargetFramework Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">true</IsIosTargetFramework>
 
     <RustOutputWindowsArm64>$(RustOutputDirBase)aarch64-pc-windows-msvc/$(RustConfiguration)/nerdbank_zcash_rust.dll</RustOutputWindowsArm64>
     <RustOutputWindowsArm64Pdb>$(RustOutputDirBase)aarch64-pc-windows-msvc/$(RustConfiguration)/nerdbank_zcash_rust.pdb</RustOutputWindowsArm64Pdb>
@@ -77,12 +78,12 @@
 
     <!-- iOS -->
     <!-- The '$(BuildingInsideVisualStudio)'!='true' condition is a workaround because CPS fails to load the project when this item exists. -->
-    <RustBinary Condition="'$(BuildingInsideVisualStudio)'!='true' and ('$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true')" Include="$(iOSFrameworkPath)/**">
-      <PackagePath>lib/net10.0-ios26.0/Nerdbank.Zcash.resources/$(iOSFrameworkName)/</PackagePath>
+    <RustBinary Condition="'$(IsIosTargetFramework)'=='true' and '$(BuildingInsideVisualStudio)'!='true' and ('$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true')" Include="$(iOSFrameworkPath)/**">
+      <PackagePath>lib/$(TargetFramework)/Nerdbank.Zcash.resources/$(iOSFrameworkName)/</PackagePath>
       <Visible>false</Visible>
     </RustBinary>
-    <RustBinary Condition="'$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true'" Include="$(RepoRootPath).github/manifest">
-      <PackagePath>lib/net10.0-ios26.0/Nerdbank.Zcash.resources/</PackagePath>
+    <RustBinary Condition="'$(IsIosTargetFramework)'=='true' and ('$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true')" Include="$(RepoRootPath).github/manifest">
+      <PackagePath>lib/$(TargetFramework)/Nerdbank.Zcash.resources/</PackagePath>
       <Visible>false</Visible>
     </RustBinary>
   </ItemGroup>
