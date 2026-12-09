@@ -5,6 +5,7 @@
     <RustConfiguration>$(Configuration.ToLower())</RustConfiguration>
 
     <IsMobileAppProject Condition="'$(IncludeAndroidBinaries)'=='true' or '$(IncludeiOSBinaries)'=='true'">true</IsMobileAppProject>
+    <IsIosTargetFramework Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">true</IsIosTargetFramework>
 
     <RustOutputWindowsArm64>$(RustOutputDirBase)aarch64-pc-windows-msvc/$(RustConfiguration)/nerdbank_zcash_rust.dll</RustOutputWindowsArm64>
     <RustOutputWindowsArm64Pdb>$(RustOutputDirBase)aarch64-pc-windows-msvc/$(RustConfiguration)/nerdbank_zcash_rust.pdb</RustOutputWindowsArm64Pdb>
@@ -75,17 +76,33 @@
       <PackagePath>runtimes/osx-x64/native/</PackagePath>
     </RustBinary>
 
-    <!-- iOS -->
-    <!-- The '$(BuildingInsideVisualStudio)'!='true' condition is a workaround because CPS fails to load the project when this item exists. -->
-    <RustBinary Condition="'$(BuildingInsideVisualStudio)'!='true' and ('$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true')" Include="$(iOSFrameworkPath)/**">
-      <PackagePath>lib/net10.0-ios26.0/Nerdbank.Zcash.resources/$(iOSFrameworkName)/</PackagePath>
-      <Visible>false</Visible>
-    </RustBinary>
-    <RustBinary Condition="'$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true'" Include="$(RepoRootPath).github/manifest">
-      <PackagePath>lib/net10.0-ios26.0/Nerdbank.Zcash.resources/</PackagePath>
-      <Visible>false</Visible>
-    </RustBinary>
   </ItemGroup>
+  <!-- NuGet collects None items from the outer multi-targeting build, where TargetFramework is empty.
+       Add the xcframework from each iOS inner build so both net10.0-ios26.0 and net11.0-ios27.2 receive it.
+       A static item cannot be included twice: MSBuild would keep one identity and one PackagePath. -->
+  <PropertyGroup>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);AddIosNativeContentToPackage</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+  <Target Name="AddIosNativeContentToPackage" Condition="'$(IsIosTargetFramework)'=='true' and ('$(IsPackable)'=='true' or '$(IncludeiOSBinaries)'=='true')">
+    <ItemGroup>
+      <_MissingIosPackageFiles Include="$(iOSFrameworkPath)" Condition="!Exists('$(iOSFrameworkPath)')" />
+      <_MissingIosPackageFiles Include="$(RepoRootPath).github/manifest" Condition="!Exists('$(RepoRootPath).github/manifest')" />
+      <!-- The glob is inside this target so CPS does not have to load the wildcard at design time. -->
+      <_IosFrameworkFiles Include="$(iOSFrameworkPath)/**" Condition="Exists('$(iOSFrameworkPath)')" />
+      <_IosManifestFile Include="$(RepoRootPath).github/manifest" Condition="Exists('$(RepoRootPath).github/manifest')" />
+      <TfmSpecificPackageFile Include="@(_IosFrameworkFiles)">
+        <PackagePath>lib/$(TargetFramework)/Nerdbank.Zcash.resources/$(iOSFrameworkName)/</PackagePath>
+        <BuildAction>None</BuildAction>
+        <Visible>false</Visible>
+      </TfmSpecificPackageFile>
+      <TfmSpecificPackageFile Include="@(_IosManifestFile)">
+        <PackagePath>lib/$(TargetFramework)/Nerdbank.Zcash.resources/</PackagePath>
+        <BuildAction>None</BuildAction>
+        <Visible>false</Visible>
+      </TfmSpecificPackageFile>
+    </ItemGroup>
+    <Warning Text="The following Rust binaries were not found: @(_MissingIosPackageFiles)" Condition="'@(_MissingIosPackageFiles)' != ''" />
+  </Target>
   <ItemGroup>
     <!-- Do not include rust symbols in the snupkg because nuget.org will reject the whole package as it only supports portable pdbs. -->
     <!-- <TfmSpecificDebugSymbolsFile Include="@(RustSymbol)" Condition="'$(TargetFramework)'=='net10.0'">

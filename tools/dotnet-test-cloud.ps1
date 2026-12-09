@@ -59,6 +59,14 @@ if (Test-Path -LiteralPath $testLogs) {
 
 $globalJson = Get-Content $PSScriptRoot/../global.json | ConvertFrom-Json
 $isMTP = $globalJson.test.runner -eq 'Microsoft.Testing.Platform'
+# Consumers can append MSBuild properties here, e.g. '-p:Platform=NonWindows'.
+$msbuildArgs = @()
+# .NET 11's Microsoft.Testing.Platform "dotnet test" runs device selection on every solution project
+# that has a ComputeAvailableDevices target, including non-test libraries. Nerdbank.Zcash targets
+# net11.0-ios27.2, so on Windows and macOS the library is treated as an iOS app and the test run
+# fails with "No devices are available" / "multiple devices are available" before any test runs.
+# Supplying a Device property makes the SDK skip device selection. No test project here runs on a device.
+$msbuildArgs += '-p:Device=none'
 $extraArgs = @()
 $failedTests = 0
 
@@ -104,6 +112,7 @@ if ($isMTP) {
         --no-build `
         -c $Configuration `
         -bl:"$testBinLog" `
+        @msbuildArgs `
         -- `
         $cloudTestFilter `
         @mtpArgs `
@@ -129,7 +138,7 @@ if ($isMTP) {
                 ,'--report-trx'
                 ,'--report-trx-filename',"$($nativeAotTest.ProjectName)_$($nativeAotTest.TargetFramework)_NativeAOT_{arch}.trx"
             )
-            if ($IsWindows) {
+            if (-not ($IsMacOS -or $IsLinux)) { # i.e. $IsWindows, which is not defined on Windows PowerShell
                 $nativeAotArgs += $dumpSwitches
             }
             Write-Host "Running NativeAOT TUnit tests from '$testExecutable'." -ForegroundColor Cyan
@@ -156,6 +165,7 @@ if ($isMTP) {
         --blame-hang-timeout 60s `
         --blame-crash `
         -bl:"$testBinLog" `
+        @msbuildArgs `
         --diag "$testDiagLog;TraceLevel=info" `
         --logger trx `
         @coverageArgs `

@@ -50,7 +50,7 @@ internal class PriceCommand
 	{
 		if (!Security.WellKnown.TryGetValue(this.Currency, out Security? currency))
 		{
-			await Console.Error.WriteLineAsync(Strings.FormatPriceUnknownCurrency(this.Currency));
+			await Console.Error.WriteLineAsync(Strings.FormatPriceUnknownCurrency(this.Currency), cancellationToken);
 			return 1;
 		}
 
@@ -71,7 +71,7 @@ internal class PriceCommand
 
 			if (rate is null)
 			{
-				await Console.Error.WriteLineAsync(Strings.FormatPriceNotAvailable(this.Timestamp));
+				await Console.Error.WriteLineAsync(Strings.FormatPriceNotAvailable(this.Timestamp), cancellationToken);
 				return 1;
 			}
 
@@ -80,7 +80,7 @@ internal class PriceCommand
 		}
 		catch (Exception ex)
 		{
-			await Console.Error.WriteLineAsync(Strings.FormatPriceError(ex.Message));
+			await Console.Error.WriteLineAsync(Strings.FormatPriceError(ex.Message), cancellationToken);
 			return 1;
 		}
 	}

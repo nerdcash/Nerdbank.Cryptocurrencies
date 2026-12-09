@@ -154,7 +154,7 @@ internal class NewAccountCommand
 		{
 			if (!Bip39Mnemonic.TryParse(this.SeedPhrase, this.Password, out mnemonic, out _, out string? errorMessage))
 			{
-				await Console.Error.WriteLineAsync(errorMessage);
+				await Console.Error.WriteLineAsync(errorMessage, cancellationToken);
 				return 1;
 			}
 		}

@@ -65,7 +65,7 @@ internal class ImportAccountCommand
 	{
 		if (!ZcashAccount.TryImportAccount(this.Key, out ZcashAccount? account))
 		{
-			await Console.Error.WriteLineAsync(Strings.UnrecognizedKeyFormat);
+			await Console.Error.WriteLineAsync(Strings.UnrecognizedKeyFormat, cancellationToken);
 			return 1;
 		}
 
