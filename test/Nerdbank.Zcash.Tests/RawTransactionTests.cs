@@ -4,7 +4,7 @@
 public class RawTransactionTests : TestBase
 {
 	/// <summary>
-	/// Verifies decoding of <see href="https://zcashblockexplorer.com/transactions/d8dc083c3143e73fd9879c3a69be668bee416f7df23d02c81ec0809b79633284">a transaction</see> that unshields from sapling
+	/// Verifies decoding of <see href="https://zecblock.com/tx/d8dc083c3143e73fd9879c3a69be668bee416f7df23d02c81ec0809b79633284">a transaction</see> that unshields from sapling
 	/// into many transparent outputs.
 	/// </summary>
 	[Test]
@@ -72,7 +72,7 @@ public class RawTransactionTests : TestBase
 	}
 
 	/// <summary>
-	/// Verifies decoding of <see href="https://zcashblockexplorer.com/transactions/384e1cf37736db74b37128c450ed9e023853effbf6e52ca4f04113ae21880ad4">a coinbase transaction</see>
+	/// Verifies decoding of <see href="https://zecblock.com/tx/384e1cf37736db74b37128c450ed9e023853effbf6e52ca4f04113ae21880ad4">a coinbase transaction</see>
 	/// into many transparent outputs.
 	/// </summary>
 	[Test]
@@ -108,7 +108,7 @@ public class RawTransactionTests : TestBase
 	}
 
 	/// <summary>
-	/// Verifies decoding of <see href="https://zcashblockexplorer.com/transactions/851bf6fbf7a976327817c738c489d7fa657752445430922d94c983c0b9ed4609">a coinbase transaction</see>
+	/// Verifies decoding of <see href="https://zecblock.com/tx/851bf6fbf7a976327817c738c489d7fa657752445430922d94c983c0b9ed4609">a coinbase transaction</see>
 	/// into many transparent outputs.
 	/// </summary>
 	[Test]
