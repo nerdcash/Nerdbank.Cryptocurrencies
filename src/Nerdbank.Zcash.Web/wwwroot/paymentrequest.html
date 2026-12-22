@@ -85,7 +85,18 @@
 		a.copyToClipboard:hover {
 			text-decoration: underline;
 		}
+
+		#paymentUriQr {
+			display: flex;
+			justify-content: center;
+			margin-top: 20px;
+		}
+
+		#paymentUriQr:empty {
+			display: none;
+		}
 	</style>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 	<script>
 		// Function to execute after DOM has been built
 		document.addEventListener("DOMContentLoaded", function () {
@@ -106,11 +117,28 @@
 				document.getElementById('payLink').href = fragment;
 				document.getElementById('paymentRequestActive').style.display = 'block';
 				document.getElementById('paymentRequestInactive').style.display = 'none';
+				renderPaymentUriQr(fragment);
 			} else {
 				document.getElementById('payLink').href = "javascript:alert('Not a payment URI')";
 				document.getElementById('paymentRequestActive').style.display = 'none';
 				document.getElementById('paymentRequestInactive').style.display = 'block';
+				clearPaymentUriQr();
 			}
+		}
+
+		function renderPaymentUriQr(paymentUri) {
+			const container = document.getElementById('paymentUriQr');
+			container.innerHTML = '';
+			new QRCode(container, {
+				text: paymentUri,
+				width: 256,
+				height: 256,
+				correctLevel: QRCode.CorrectLevel.M,
+			});
+		}
+
+		function clearPaymentUriQr() {
+			document.getElementById('paymentUriQr').innerHTML = '';
 		}
 
 		async function copyToClipboard(text) {
@@ -251,6 +279,7 @@
 				</table>
 				<p>Total invoice value: <span id="invoiceTotal" /></p>
 			</div>
+			<div id="paymentUriQr" title="QR code for the Zcash payment URI" aria-label="QR code for the Zcash payment URI"></div>
 		</div>
 		<div id="paymentRequestInactive">
 			<p>
