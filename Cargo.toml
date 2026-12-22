@@ -163,7 +163,7 @@ trait-variant = "0.1"
 
 # ZIP 32
 aes = "0.9"
-bip0039 = { version = "0.14" }
+bip0039 = { version = "0.15" }
 fpe = { version = "0.7", default-features = false, features = ["alloc"] }
 zip32 = { version = "0.3", default-features = false }
 
