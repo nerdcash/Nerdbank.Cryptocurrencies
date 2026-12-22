@@ -96,7 +96,7 @@
 			display: none;
 		}
 	</style>
-	<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+	<script src="js/qrcode.js"></script>
 	<script>
 		// Function to execute after DOM has been built
 		document.addEventListener("DOMContentLoaded", function () {
@@ -129,12 +129,20 @@
 		function renderPaymentUriQr(paymentUri) {
 			const container = document.getElementById('paymentUriQr');
 			container.innerHTML = '';
-			new QRCode(container, {
-				text: paymentUri,
-				width: 256,
-				height: 256,
-				correctLevel: QRCode.CorrectLevel.M,
-			});
+			try {
+				if (typeof QRCode === 'undefined') {
+					return;
+				}
+
+				new QRCode(container, {
+					text: paymentUri,
+					width: 256,
+					height: 256,
+					correctLevel: QRCode.CorrectLevel.M,
+				});
+			} catch {
+				clearPaymentUriQr();
+			}
 		}
 
 		function clearPaymentUriQr() {
