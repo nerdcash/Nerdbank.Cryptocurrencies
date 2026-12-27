@@ -297,7 +297,7 @@ public class TransparentPqAddressTests : TestBase
 	}
 
 	[Test]
-	public void WithMetadata_PromotesRevision0PqUnknownReceiverWhenClearingOptionalMetadata()
+	public void WithMetadata_RejectsPqUnknownReceiverWhenClearingOptionalMetadata()
 	{
 		UnifiedAddress orchardAndPq = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1k0wfghf7mljqsc78p9tmgwz7agqpnp75v3ta3fzm4f5n8m4rf2ptph9nay75t86xhu7nvkvql8vna3wgc6a72usr5f5gt6q9qffx23jq7980va2y9kz72y04z8yjy5epzpdxp5h6w72wqq0d3lrnl9uatgp9kz2r"));
 		ZcashAddress orchard = orchardAndPq.Receivers[0];
@@ -316,15 +316,55 @@ public class TransparentPqAddressTests : TestBase
 		Assert.Equal(0, decoded.Revision);
 		Assert.True(decoded.HasIgnoredMetadata);
 		Assert.True(decoded.HasUnrecognizedReceiver);
+		Assert.Equal(orchardAndPq.GetPoolReceiver<OrchardReceiver>(), decoded.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(CreateSpecReceiver(), decoded.GetPoolReceiver<TransparentPqReceiver>());
 
-		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
-		Assert.Equal(2, cleared.Revision);
-		Assert.StartsWith("tu1", cleared.Address);
-		Assert.False(cleared.HasIgnoredMetadata);
-		Assert.True(cleared.HasUnrecognizedReceiver);
-		Assert.Equal(orchardAndPq.GetPoolReceiver<OrchardReceiver>(), cleared.GetPoolReceiver<OrchardReceiver>());
-		Assert.Equal(CreateSpecReceiver(), cleared.GetPoolReceiver<TransparentPqReceiver>());
-		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(cleared));
+		Assert.Throws<InvalidOperationException>(() => decoded.WithMetadata(UnifiedEncodingMetadata.Default));
+	}
+
+	[Test]
+	public void WithMetadata_RejectsPqAddressWithUnknownReceiver()
+	{
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1k45kuck9dgmjg2unen2u2jk7v545u4nh8q7wmrhjygx7gntpn3ef3shq07sewa55q4fagqs7enn0jj4rhc3d0vc7jv5s2kyx8m"));
+		Assert.True(decoded.HasUnrecognizedReceiver);
+		Assert.Equal(CreateSpecReceiver(), decoded.GetPoolReceiver<TransparentPqReceiver>());
+
+		Assert.Throws<InvalidOperationException>(() => decoded.WithMetadata(new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 }));
+	}
+
+	[Test]
+	public void TryDecode_RejectsTruncatedExpiryMetadataOnPqAddress()
+	{
+		TransparentPqReceiver receiver = CreateSpecReceiver();
+		byte[] receiverBytes = new byte[TransparentPqReceiver.Length];
+		receiver.Encode(receiverBytes);
+
+		string truncatedHeight = UnifiedEncoding.EncodeItems(
+			"tu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(UnifiedTypeCodes.TransparentPqP2SH, receiverBytes),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, new byte[] { 0x01, 0x02, 0x03 }),
+			});
+		Assert.False(ZcashAddress.TryDecode(truncatedHeight, out _, out _, out _));
+
+		string truncatedTime = UnifiedEncoding.EncodeItems(
+			"tu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(UnifiedTypeCodes.TransparentPqP2SH, receiverBytes),
+				(UnifiedTypeCodes.ExpirationByUnixTimeTypeCode, new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }),
+			});
+		Assert.False(ZcashAddress.TryDecode(truncatedTime, out _, out _, out _));
+
+		string oversizedHeight = UnifiedEncoding.EncodeItems(
+			"tu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(UnifiedTypeCodes.TransparentPqP2SH, receiverBytes),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05 }),
+			});
+		Assert.False(ZcashAddress.TryDecode(oversizedHeight, out _, out _, out _));
 	}
 
 	[Test]

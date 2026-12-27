@@ -573,6 +573,28 @@ public class UnifiedViewingKeyTests : TestBase
 		Assert.Equal(fvk!.DerivationPath!.Append(0), ivk!.DerivationPath);
 	}
 
+	[Test]
+	public void TryDecode_RejectsTruncatedExpiryMetadata()
+	{
+		Zip32HDWallet wallet = new(Mnemonic, ZcashNetwork.MainNet);
+		SaplingSK saplingSK = wallet.CreateSaplingAccount();
+		UnifiedViewingKey.Full ufvk = UnifiedViewingKey.Full.Create(
+			[saplingSK.FullViewingKey],
+			new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 });
+
+		Assert.True(UnifiedEncoding.TryDecode(ufvk.TextEncoding, out string? humanReadablePart, out IReadOnlyList<UnifiedEncoding.UnknownElement>? elements, out _, out _));
+		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
+		foreach (UnifiedEncoding.UnknownElement element in elements)
+		{
+			items.Add(element.UnifiedTypeCode == UnifiedTypeCodes.ExpirationByBlockHeightTypeCode
+				? (element.UnifiedTypeCode, new byte[] { 0x01, 0x02, 0x03 })
+				: (element.UnifiedTypeCode, element.Content));
+		}
+
+		string truncated = UnifiedEncoding.EncodeItems(humanReadablePart, items);
+		Assert.False(UnifiedViewingKey.TryDecode(truncated, out _, out _, out _));
+	}
+
 	private static void AssertNoOutgoingKey(UnifiedViewingKey uivk)
 	{
 		Assert.StartsWith("uivk1", uivk.TextEncoding);

@@ -13,6 +13,11 @@ public record UnifiedEncodingMetadata
 	/// </summary>
 	public static readonly UnifiedEncodingMetadata Default = new();
 
+	/// <summary>
+	/// The maximum Unix time, in seconds, that <see cref="DateTimeOffset"/> can represent.
+	/// </summary>
+	private const ulong MaxExpirationUnixTimeSeconds = 253402300799;
+
 	private DateTimeOffset? expirationDate;
 
 	/// <summary>
@@ -73,18 +78,46 @@ public record UnifiedEncodingMetadata
 	internal bool HasMustUnderstandMetadata => this.ExpirationDate.HasValue || this.ExpirationHeight.HasValue;
 
 	/// <summary>
-	/// Decodes a value for <see cref="ExpirationDate"/> from its unified encoding.
+	/// Tries to decode a value for <see cref="ExpirationDate"/> from its unified encoding.
 	/// </summary>
-	/// <param name="span">The 8 byte buffer to decode.</param>
-	/// <returns>The value to use for <see cref="ExpirationDate"/>.</returns>
-	internal static DateTimeOffset DecodeExpirationDate(ReadOnlySpan<byte> span) => DateTimeOffset.FromUnixTimeSeconds(checked((long)BitUtilities.ReadUInt64LE(span)));
+	/// <param name="span">The encoded metadata payload.</param>
+	/// <param name="expirationDate">Receives the decoded expiration time when the payload is valid.</param>
+	/// <returns><see langword="true"/> if <paramref name="span"/> is a valid 8-byte expiry time; otherwise <see langword="false"/>.</returns>
+	internal static bool TryDecodeExpirationDate(ReadOnlySpan<byte> span, out DateTimeOffset expirationDate)
+	{
+		expirationDate = default;
+		if (span.Length != 8)
+		{
+			return false;
+		}
+
+		ulong unixSeconds = BitUtilities.ReadUInt64LE(span);
+		if (unixSeconds > MaxExpirationUnixTimeSeconds)
+		{
+			return false;
+		}
+
+		expirationDate = DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds);
+		return true;
+	}
 
 	/// <summary>
-	/// Decodes a value for <see cref="ExpirationHeight"/> from its unified encoding.
+	/// Tries to decode a value for <see cref="ExpirationHeight"/> from its unified encoding.
 	/// </summary>
-	/// <param name="span">The 4 byte buffer to decode.</param>
-	/// <returns>The value to use for <see cref="ExpirationHeight"/>.</returns>
-	internal static uint DecodeExpirationHeight(ReadOnlySpan<byte> span) => BitUtilities.ReadUInt32LE(span);
+	/// <param name="span">The encoded metadata payload.</param>
+	/// <param name="expirationHeight">Receives the decoded expiration height when the payload is valid.</param>
+	/// <returns><see langword="true"/> if <paramref name="span"/> is a valid 4-byte expiry height; otherwise <see langword="false"/>.</returns>
+	internal static bool TryDecodeExpirationHeight(ReadOnlySpan<byte> span, out uint expirationHeight)
+	{
+		if (span.Length != 4)
+		{
+			expirationHeight = 0;
+			return false;
+		}
+
+		expirationHeight = BitUtilities.ReadUInt32LE(span);
+		return true;
+	}
 
 	/// <summary>
 	/// Gets the unified elements that represent this metadata.

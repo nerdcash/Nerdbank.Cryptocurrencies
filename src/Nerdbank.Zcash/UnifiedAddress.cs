@@ -86,6 +86,9 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </summary>
 	/// <param name="metadata">The new set of metadata to apply to the address. This will replace all metadata previously in the address.</param>
 	/// <returns>The address with <paramref name="metadata"/> applied.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when this address contains a post-quantum receiver together with a receiver that producers may not re-encode.
+	/// </exception>
 	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata)
 	{
 		Requires.NotNull(metadata);
@@ -444,10 +447,26 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				case UnifiedTypeCodes.ExpirationByUnixTimeTypeCode:
-					metadata = metadata with { ExpirationDate = UnifiedEncodingMetadata.DecodeExpirationDate(element.Content.Span) };
+					if (!UnifiedEncodingMetadata.TryDecodeExpirationDate(element.Content.Span, out DateTimeOffset expirationDate))
+					{
+						errorCode = DecodeError.UnexpectedLength;
+						errorMessage = SharedStrings.FormatUnexpectedLength(8, element.Content.Length);
+						result = null;
+						return false;
+					}
+
+					metadata = metadata with { ExpirationDate = expirationDate };
 					break;
 				case UnifiedTypeCodes.ExpirationByBlockHeightTypeCode:
-					metadata = metadata with { ExpirationHeight = UnifiedEncodingMetadata.DecodeExpirationHeight(element.Content.Span) };
+					if (!UnifiedEncodingMetadata.TryDecodeExpirationHeight(element.Content.Span, out uint expirationHeight))
+					{
+						errorCode = DecodeError.UnexpectedLength;
+						errorMessage = SharedStrings.FormatUnexpectedLength(4, element.Content.Length);
+						result = null;
+						return false;
+					}
+
+					metadata = metadata with { ExpirationHeight = expirationHeight };
 					break;
 				case >= UnifiedTypeCodes.MustUnderstandTypeCodeStart and <= UnifiedTypeCodes.MustUnderstandTypeCodeEnd:
 					errorCode = DecodeError.UnrecognizedMustUnderstandMetadata;
@@ -568,6 +587,14 @@ public abstract class UnifiedAddress : ZcashAddress
 			}
 		}
 
+		// ZIP-273 lets consumers ignore unrecognized receivers, but producers may emit a PQ
+		// receiver only with an optional Orchard receiver. Reject re-encoding any other retained combination.
+		bool hasPqReceiver = items.Exists(item => item.TypeCode == UnifiedTypeCodes.TransparentPqP2SH);
+		if (hasPqReceiver && items.Exists(item => item.TypeCode is not UnifiedTypeCodes.TransparentPqP2SH and not UnifiedTypeCodes.Orchard))
+		{
+			throw new InvalidOperationException(Strings.PqReceiverCombinationNotAllowed);
+		}
+
 		foreach (IUnifiedEncodingElement metadataElement in metadata.GetElements())
 		{
 			byte[] data = new byte[metadataElement.UnifiedDataLength];
@@ -579,7 +606,6 @@ public abstract class UnifiedAddress : ZcashAddress
 		// ZIP-273 producers that include a PQ receiver must emit Revision 2.
 		// Re-encoding must promote those inputs while preserving every raw receiver item.
 		int revision = address.Revision;
-		bool hasPqReceiver = items.Exists(item => item.TypeCode == UnifiedTypeCodes.TransparentPqP2SH);
 		if (revision < 2 && (revision == 1 || metadata.HasMustUnderstandMetadata || hasPqReceiver))
 		{
 			revision = 2;
