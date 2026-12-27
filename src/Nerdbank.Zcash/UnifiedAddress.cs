@@ -41,10 +41,11 @@ public abstract class UnifiedAddress : ZcashAddress
 	public override ZcashNetwork Network => this.Receivers[0].Network;
 
 	/// <summary>
-	/// Gets the receivers for this address, in order of preference.
+	/// Gets the recognized receivers for this address, in order of preference.
 	/// </summary>
 	/// <remarks>
-	/// <para>Every address has at least one receiver. An <see cref="OrchardAddress"/> will produce only itself.</para>
+	/// <para>An <see cref="OrchardAddress"/> will produce only itself.</para>
+	/// <para>The list may be empty when the address contains only unrecognized receivers.</para>
 	/// </remarks>
 	public abstract IReadOnlyList<ZcashAddress> Receivers { get; }
 
@@ -52,6 +53,11 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// Gets a value indicating whether this address contains a receiver whose typecode is not recognized.
 	/// </summary>
 	internal virtual bool HasUnrecognizedReceiver => false;
+
+	/// <summary>
+	/// Gets the unrecognized receivers retained from the original encoding.
+	/// </summary>
+	internal virtual IReadOnlyList<UnrecognizedReceiver> UnrecognizedReceivers => Array.Empty<UnrecognizedReceiver>();
 
 	/// <inheritdoc cref="Create(IReadOnlyCollection{ZcashAddress})"/>
 	public static UnifiedAddress Create(params ZcashAddress[] receivers) => Create((IReadOnlyCollection<ZcashAddress>)receivers);
@@ -75,9 +81,10 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </summary>
 	/// <param name="metadata">The new set of metadata to apply to the address. This will replace all metadata previously in the address.</param>
 	/// <returns>The address with <paramref name="metadata"/> applied.</returns>
-	/// <exception cref="NotSupportedException">Thrown when this address contains an unrecognized receiver that cannot be preserved while replacing metadata.</exception>
 	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata)
 	{
+		Requires.NotNull(metadata);
+
 		if (metadata == this.Metadata)
 		{
 			return this;
@@ -85,7 +92,7 @@ public abstract class UnifiedAddress : ZcashAddress
 
 		if (this.HasUnrecognizedReceiver)
 		{
-			throw new NotSupportedException("Unified Addresses with unrecognized receivers cannot be re-encoded.");
+			return ReplaceMetadataPreservingUnrecognizedReceivers(this, metadata);
 		}
 
 		return Create(this.Receivers, metadata, this.Revision);
@@ -280,7 +287,7 @@ public abstract class UnifiedAddress : ZcashAddress
 			return new TransparentPqAddress(unifiedChars, pqReceiver, network!.Value) { Metadata = metadata };
 		}
 
-		return new CompoundUnifiedAddress(unifiedChars, new(GetReceiversInPreferredOrder(receivers)), revision)
+		return new CompoundUnifiedAddress(unifiedChars, new(GetReceiversInPreferredOrder(receivers)), revision, network!.Value)
 		{
 			Metadata = metadata,
 		};
@@ -346,6 +353,7 @@ public abstract class UnifiedAddress : ZcashAddress
 		bool hasP2shReceiver = false;
 		bool hasLegacyTransparentOrSapling = false;
 		bool hasUnrecognizedReceiver = false;
+		List<UnrecognizedReceiver> unrecognizedReceivers = new();
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
 			if (!seenTypeCodes.Add(element.UnifiedTypeCode))
@@ -448,6 +456,7 @@ public abstract class UnifiedAddress : ZcashAddress
 						|| element.UnifiedTypeCode >= UnifiedTypeCodes.MetadataTypeCodeRange.End.Value)
 					{
 						hasUnrecognizedReceiver = true;
+						unrecognizedReceivers.Add(new UnrecognizedReceiver(element.UnifiedTypeCode, element.Content));
 					}
 
 					break;
@@ -478,7 +487,9 @@ public abstract class UnifiedAddress : ZcashAddress
 			return false;
 		}
 
-		if (revision == 0 && !hasShieldedReceiver)
+		// ZIP-316 Revision 0 requires a shielded item. The pinned zcash_address crate treats
+		// unrecognized receivers as non-transparent, so an unknown receiver satisfies that check.
+		if (revision == 0 && !hasShieldedReceiver && !hasUnrecognizedReceiver)
 		{
 			errorCode = DecodeError.Other;
 			errorMessage = Strings.UnifiedAddressRequiresShieldedReceiver;
@@ -486,7 +497,7 @@ public abstract class UnifiedAddress : ZcashAddress
 			return false;
 		}
 
-		if (receiverAddresses.Count == 0)
+		if (receiverAddresses.Count == 0 && !hasUnrecognizedReceiver)
 		{
 			errorCode = DecodeError.Other;
 			errorMessage = Strings.UnrecognizedAddress;
@@ -505,11 +516,11 @@ public abstract class UnifiedAddress : ZcashAddress
 		{
 			result = metadata == UnifiedEncodingMetadata.Default
 				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)
-				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, hasUnrecognizedReceiver) { Metadata = metadata };
+				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers) { Metadata = metadata };
 		}
 		else
 		{
-			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, hasUnrecognizedReceiver) { Metadata = metadata };
+			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers) { Metadata = metadata };
 		}
 
 		return true;
@@ -528,6 +539,44 @@ public abstract class UnifiedAddress : ZcashAddress
 		{
 			return address.Length > hrp.Length && address.StartsWith(hrp, StringComparison.OrdinalIgnoreCase) && address[hrp.Length] == '1';
 		}
+	}
+
+	private static UnifiedAddress ReplaceMetadataPreservingUnrecognizedReceivers(UnifiedAddress address, UnifiedEncodingMetadata metadata)
+	{
+		if (!UnifiedEncoding.TryDecode(address.Address, out string? humanReadablePart, out IReadOnlyList<UnifiedEncoding.UnknownElement>? elements, out _, out string? errorMessage))
+		{
+			throw new InvalidOperationException(errorMessage);
+		}
+
+		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
+		foreach (UnifiedEncoding.UnknownElement element in elements)
+		{
+			if (!IsMetadataTypeCode(element.UnifiedTypeCode))
+			{
+				items.Add((element.UnifiedTypeCode, element.Content));
+			}
+		}
+
+		foreach (IUnifiedEncodingElement metadataElement in metadata.GetElements())
+		{
+			byte[] data = new byte[metadataElement.UnifiedDataLength];
+			int length = metadataElement.WriteUnifiedData(data);
+			items.Add((metadataElement.UnifiedTypeCode, data.AsMemory(0, length)));
+		}
+
+		string reencoded = UnifiedEncoding.EncodeItems(humanReadablePart, items);
+		if (!TryParse(reencoded, out _, out errorMessage, out UnifiedAddress? result))
+		{
+			throw new InvalidOperationException(errorMessage);
+		}
+
+		return result;
+	}
+
+	private static bool IsMetadataTypeCode(uint typeCode)
+	{
+		return typeCode >= UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value
+			&& typeCode <= UnifiedTypeCodes.MustUnderstandTypeCodeEnd;
 	}
 
 	private static bool TryValidateReceiverLength(int actualLength, int expectedLength, [NotNullWhen(false)] out DecodeError? errorCode, [NotNullWhen(false)] out string? errorMessage)

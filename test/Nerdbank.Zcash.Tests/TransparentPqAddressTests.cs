@@ -212,6 +212,14 @@ public class TransparentPqAddressTests : TestBase
 
 		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, left.IsMatch(same));
 		Assert.Equal(ZcashAddress.Match.MismatchingReceiversFound, left.IsMatch(different));
+
+		ZcashAddress pqWithUnknown = ZcashAddress.Decode("tu1k45kuck9dgmjg2unen2u2jk7v545u4nh8q7wmrhjygx7gntpn3ef3shq07sewa55q4fagqs7enn0jj4rhc3d0vc7jv5s2kyx8m");
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound | ZcashAddress.Match.UniqueReceiverTypesInTestAddress, left.IsMatch(pqWithUnknown));
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound | ZcashAddress.Match.UniqueReceiverTypesInReceivingAddress, pqWithUnknown.IsMatch(left));
+
+		ZcashAddress unknownOnly = ZcashAddress.Decode("tu1m62k3rtl3q9rlffx7zcyawcsuggz5updyxfv7qjd0phn9tp97erx2zfw2dnup7zx2fh04uyqtsths09jrnxvrt");
+		ZcashAddress unknownOnlyOther = ZcashAddress.Decode("tu1qx2ggtzerhp5jvrxk839gsra4hzkjqtmjrsz6xq2eef6vtlt48su3wu0sh94v9tdagqhejwm7z9x5tgq43u7vl");
+		Assert.Equal(ZcashAddress.Match.MismatchingReceiversFound, unknownOnly.IsMatch(unknownOnlyOther));
 	}
 
 	[Test]

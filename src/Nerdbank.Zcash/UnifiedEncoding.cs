@@ -43,42 +43,61 @@ internal static class UnifiedEncoding
 	{
 		Requires.NotNull(elements);
 
-		SortedDictionary<byte, ArraySegment<byte>> encodingByTypeCode = new();
+		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
+		foreach (IUnifiedEncodingElement element in elements.Concat(metadata.GetElements()))
+		{
+			byte[] buffer = new byte[element.UnifiedDataLength];
+			int length = element.WriteUnifiedData(buffer);
+			items.Add((element.UnifiedTypeCode, buffer.AsMemory(0, length)));
+		}
+
+		return EncodeItems(humanReadablePart, items);
+	}
+
+	/// <summary>
+	/// Creates a unified address or viewing key from raw typecodes and payloads.
+	/// </summary>
+	/// <param name="humanReadablePart">The human readable part for the string.</param>
+	/// <param name="items">The items to include. Typecodes are encoded as CompactSize values.</param>
+	/// <returns>The unified encoding.</returns>
+	internal static string EncodeItems(string humanReadablePart, IEnumerable<(uint TypeCode, ReadOnlyMemory<byte> Data)> items)
+	{
+		Requires.NotNull(humanReadablePart);
+		Requires.NotNull(items);
+
+		SortedDictionary<uint, ReadOnlyMemory<byte>> encodingByTypeCode = new();
+		foreach ((uint typeCode, ReadOnlyMemory<byte> data) in items)
+		{
+			if (!encodingByTypeCode.TryAdd(typeCode, data))
+			{
+				throw new ArgumentException($"Only one element per type code is allowed, but two with typecode {typeCode} were included.", nameof(items));
+			}
+		}
+
+		Requires.Argument(encodingByTypeCode.Count > 0, nameof(items), "At least one element is required, but the sequence was empty.");
+
+		int totalLength = PaddingLength;
+		foreach (KeyValuePair<uint, ReadOnlyMemory<byte>> item in encodingByTypeCode)
+		{
+			totalLength += CompactSize.GetEncodedLength(item.Key);
+			totalLength += CompactSize.GetEncodedLength((ulong)item.Value.Length);
+			totalLength += item.Value.Length;
+		}
+
 		byte[]? unifiedBytesSharedArray = null;
 		try
 		{
-			int totalLength = PaddingLength;
-
-			// Add core elements.
-			foreach (IUnifiedEncodingElement element in elements.Concat(metadata.GetElements()))
-			{
-				byte typeCode = element.UnifiedTypeCode;
-				byte[] buffer = ArrayPool<byte>.Shared.Rent(element.UnifiedDataLength);
-				int length = element.WriteUnifiedData(buffer);
-				if (!encodingByTypeCode.TryAdd(typeCode, new ArraySegment<byte>(buffer, 0, length)))
-				{
-					throw new ArgumentException($"Only one element per type code is allowed, but two with typecode {typeCode} were included.", nameof(elements));
-				}
-
-				totalLength += 1; // type code
-				totalLength += CompactSize.GetEncodedLength((ulong)length);
-				totalLength += length;
-			}
-
-			Requires.Argument(totalLength > PaddingLength, nameof(elements), "At least one element is required, but the sequence was empty.");
 			unifiedBytesSharedArray = ArrayPool<byte>.Shared.Rent(totalLength);
 			Span<byte> unifiedBytes = unifiedBytesSharedArray[..totalLength];
 			int bytesWritten = 0;
-			foreach (KeyValuePair<byte, ArraySegment<byte>> typeCodeAndKey in encodingByTypeCode)
+			foreach (KeyValuePair<uint, ReadOnlyMemory<byte>> item in encodingByTypeCode)
 			{
-				unifiedBytes[bytesWritten++] = typeCodeAndKey.Key;
-				bytesWritten += CompactSize.Encode((ulong)typeCodeAndKey.Value.Count, unifiedBytes[bytesWritten..]);
-				ReadOnlySpan<byte> elementEncoding = typeCodeAndKey.Value.AsSpan();
-				bytesWritten += elementEncoding.CopyToRetLength(unifiedBytes[bytesWritten..]);
+				bytesWritten += CompactSize.Encode(item.Key, unifiedBytes[bytesWritten..]);
+				bytesWritten += CompactSize.Encode((ulong)item.Value.Length, unifiedBytes[bytesWritten..]);
+				bytesWritten += item.Value.Span.CopyToRetLength(unifiedBytes[bytesWritten..]);
 			}
 
 			bytesWritten += InitializePadding(humanReadablePart, unifiedBytes.Slice(bytesWritten, PaddingLength));
-
 			Assumes.True(bytesWritten == totalLength);
 
 			F4Jumble(unifiedBytes[..bytesWritten]);
@@ -94,11 +113,6 @@ internal static class UnifiedEncoding
 			if (unifiedBytesSharedArray is not null)
 			{
 				ArrayPool<byte>.Shared.Return(unifiedBytesSharedArray);
-			}
-
-			foreach (KeyValuePair<byte, ArraySegment<byte>> el in encodingByTypeCode)
-			{
-				ArrayPool<byte>.Shared.Return(el.Value.Array!);
 			}
 		}
 	}

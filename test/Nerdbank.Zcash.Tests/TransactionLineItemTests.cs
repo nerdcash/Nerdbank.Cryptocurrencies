@@ -41,6 +41,10 @@ public class TransactionLineItemTests : TestBase
 
 		UnifiedAddress orchardWithOptionalMetadata = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1d4k4xwl46nv5n004k7fh3qplc83xeyzrwn2cn682ndcdu6vhfepes5nsk0kxdn0xuluj5n5zdr5et6s36sjtmk6fej6gchqf6aqf4fqam3f9c"));
 		Assert.Equal(Pool.Orchard, new Transaction.LineItem(orchardWithOptionalMetadata, 1m, Memo.NoMemo).Pool);
+
+		ZcashAddress pqWithUnknown = ZcashAddress.Decode("tu1k45kuck9dgmjg2unen2u2jk7v545u4nh8q7wmrhjygx7gntpn3ef3shq07sewa55q4fagqs7enn0jj4rhc3d0vc7jv5s2kyx8m");
+		Assert.Throws<NotSupportedException>(() => new Transaction.LineItem(pqWithUnknown, 1m, Memo.NoMemo).Pool);
+		Assert.Equal(Pool.Transparent, (new Transaction.LineItem(pqWithUnknown, 1m, Memo.NoMemo) with { Pool = Pool.Transparent }).Pool);
 	}
 
 	[Test]

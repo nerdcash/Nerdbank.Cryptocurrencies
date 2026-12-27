@@ -27,7 +27,7 @@ public partial record Transaction
 				TransparentPqAddress => Pool.Transparent,
 				SaplingAddress => Pool.Sapling,
 				OrchardAddress => Pool.Orchard,
-				UnifiedAddress { HasShieldedReceiver: false } => Pool.Transparent,
+				UnifiedAddress { HasShieldedReceiver: false, HasUnrecognizedReceiver: false } => Pool.Transparent,
 				UnifiedAddress { HasUnrecognizedReceiver: false, Receivers: [{ } soleReceiver] } => soleReceiver switch
 				{
 					OrchardAddress => Pool.Orchard,
