@@ -63,6 +63,7 @@ pub async fn shield_funds<P: AsRef<Path>>(
     // outputs that `propose_shielding` itself will consider.
     let requested_receiver = address.map(TransparentReceiver::from);
     let mut shielding_balances = Vec::new();
+    let mut pq_shielding_balances = Vec::new();
     let mut available = Zatoshis::ZERO;
     for (receiver, (origin, _)) in &account_receivers {
         if requested_receiver.is_some_and(|requested| requested != *receiver) {
@@ -80,9 +81,7 @@ pub async fn shield_funds<P: AsRef<Path>>(
         if receiver.is_legacy() {
             shielding_balances.push((*receiver, origin.clone()));
         } else {
-            return Err(Error::InvalidArgument(
-                "Shielding post-quantum transparent funds is not supported.".to_string(),
-            ));
+            pq_shielding_balances.push((*receiver, origin.clone()));
         }
     }
 
@@ -96,22 +95,47 @@ pub async fn shield_funds<P: AsRef<Path>>(
     // Finally, if there are only ephemeral addresses, select value for exactly one of those
     // addresses.
     let from_addrs: Vec<TransparentReceiver> = match requested_receiver {
-        Some(receiver) => shielding_balances
-            .iter()
-            .find(|(candidate, _)| *candidate == receiver)
-            .map(|(candidate, _)| *candidate)
-            .into_iter()
-            .collect(),
+        Some(receiver) => {
+            if pq_shielding_balances
+                .iter()
+                .any(|(candidate, _)| *candidate == receiver)
+            {
+                return Err(Error::InvalidArgument(
+                    "Shielding post-quantum transparent funds is not supported.".to_string(),
+                ));
+            }
+            shielding_balances
+                .iter()
+                .find(|(candidate, _)| *candidate == receiver)
+                .map(|(candidate, _)| *candidate)
+                .into_iter()
+                .collect()
+        }
         None => {
-            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) =
-                shielding_balances.into_iter().partition(|(_, origin)| {
-                    matches!(
-                        origin,
-                        TransparentKeyOrigin::Derived {
-                            scope: TransparentKeyScope::EPHEMERAL
-                        }
-                    )
-                });
+            let is_ephemeral = |origin: &TransparentKeyOrigin| {
+                matches!(
+                    origin,
+                    TransparentKeyOrigin::Derived {
+                        scope: TransparentKeyScope::EPHEMERAL
+                    }
+                )
+            };
+            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = shielding_balances
+                .into_iter()
+                .partition(|(_, origin)| is_ephemeral(origin));
+            let (pq_ephemeral, pq_non_ephemeral): (Vec<_>, Vec<_>) = pq_shielding_balances
+                .into_iter()
+                .partition(|(_, origin)| is_ephemeral(origin));
+
+            // Automatic selection spends every qualifying non-ephemeral receiver,
+            // so a post-quantum receiver in that set cannot be omitted silently.
+            if !pq_non_ephemeral.is_empty()
+                || (non_ephemeral.is_empty() && ephemeral.is_empty() && !pq_ephemeral.is_empty())
+            {
+                return Err(Error::InvalidArgument(
+                    "Shielding post-quantum transparent funds is not supported.".to_string(),
+                ));
+            }
 
             if non_ephemeral.is_empty() {
                 ephemeral
