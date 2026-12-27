@@ -28,6 +28,14 @@ public partial record Transaction
 				SaplingAddress => Pool.Sapling,
 				OrchardAddress => Pool.Orchard,
 				UnifiedAddress { HasShieldedReceiver: false } => Pool.Transparent,
+				UnifiedAddress { HasUnrecognizedReceiver: false, Receivers: [{ } soleReceiver] } => soleReceiver switch
+				{
+					OrchardAddress => Pool.Orchard,
+					SaplingAddress => Pool.Sapling,
+					TransparentAddress => Pool.Transparent,
+					TransparentPqAddress => Pool.Transparent,
+					_ => throw new NotSupportedException(),
+				},
 				null => throw new InvalidOperationException("This struct hasn't been initialized."),
 				_ => throw new NotSupportedException(),
 			};

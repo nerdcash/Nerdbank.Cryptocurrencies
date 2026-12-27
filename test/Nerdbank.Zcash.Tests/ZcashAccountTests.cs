@@ -246,6 +246,17 @@ public class ZcashAccountTests : TestBase
 	}
 
 	[Test]
+	public void AddressSendsToThisAccount_UnknownReceiver()
+	{
+		ZcashAddress orchardOnly = ZcashAddress.Decode("tutest1rmf46um0sczeuw2pmyll82595gr8eq9x7k8kp74f6lyt64aayx52xs4duwulrdhw398m4k2k3ya7ac8r6tqlwm88m6n5u9k7cuuzwxut");
+		Assert.True(this.DefaultAccount.AddressSendsToThisAccount(orchardOnly));
+
+		ZcashAddress withUnknownReceiver = ZcashAddress.Decode("tutest1pufnqkpncg5d64r9rdncfdmex8sgz3d9yt0dzsj6qsupjrxk3kjs2682u9a85m944fvkg4kv5lmqv2je7jqfz7yuaqnwennxxvj0jn3d0v89dqlt");
+		Assert.Equal(orchardOnly.GetPoolReceiver<OrchardReceiver>(), withUnknownReceiver.GetPoolReceiver<OrchardReceiver>());
+		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(withUnknownReceiver));
+	}
+
+	[Test]
 	public void AddressSendsToThisAccount_Internal()
 	{
 		Assert.True(this.DefaultAccount.AddressSendsToThisAccount(this.DefaultAccount.FullViewing!.Internal.Orchard!.IncomingViewingKey.DefaultAddress, out bool? isInternalAddress));

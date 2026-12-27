@@ -228,6 +228,9 @@
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>Cette adresse unifiée doit contenir au moins un destinataire protégé.</value>
   </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>Cette adresse unifiée contient des codes de type qui ne sont pas en ordre croissant.</value>
+  </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Version de transaction non prise en charge {version}.</value>
   </data>

@@ -231,6 +231,9 @@
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>This Unified Address must contain at least one shielded receiver.</value>
   </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>This Unified Address contains type codes that are not in ascending order.</value>
+  </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Unsupported transaction version {version}.</value>
   </data>

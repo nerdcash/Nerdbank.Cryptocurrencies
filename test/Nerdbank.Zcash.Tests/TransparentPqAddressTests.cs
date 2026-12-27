@@ -223,9 +223,19 @@ public class TransparentPqAddressTests : TestBase
 	[Arguments("u1n7vetea73wqnx6lru8fke0plu23lzaxm7nmdkg7pcgn5rmqmwh7sng4sdzu4nvqe2ul0s4n9nhsgetr8p5xpamnn")]
 	[Arguments("tu1wmh32kr8v3qnceqecvvh450p0jm2krfatftrjt898u45kt8acha5y7cd3z933f3jlt6yv9a6h7rrrkhdd652lvvyk8len8n4cnlw6a")]
 	[Arguments("tu1c05tnvjnexvmwu8pzltkas2myd536ap06n3cz8e2w060gl5ven3uqdnaylv6clwruc9e2pcm87hzjrs6qr49w3h75d7scwssw385qew8nu0zwm2s2t5wkyduhf98pq8vq2qkxmd450vuwmch9uep68jzgx2dxnm6ufs3at7k6svh5qa0jjxqd8zxt007ejyfm0uphkaqdwpqusaehrz8jpwtsjvzwm7etygp907u")]
+	[Arguments("tu1r8n8xsf53a8ax2dtess36kgkr353gpnzsh2xhdp0uy9ezgwuhpn4v465dp0vuzfl9qkuedyqlhcku2wkuv08sgd62hdnrlfms8j2wpscs08yvqwnhnqnnulgn8h2wa8t2a0jljkkhn8zdxu2gz6nnt6s0v6nav3d")]
+	[Arguments("tu1qy3p2mcvn63pxmsw8zgwlkxm6404mj05rzgq5n9lnttax6vwcjz22kw0fspw2jvmutx064myqkng3kz8xpcaa80e22uaxhe385uuayuvfz4s4xu953aew0lhxudaw3j0ps5t2l2rc8tnxyuqnngwsaf7efdqcq")]
 	public void Decode_RejectsInvalidPqOrRevision2Encodings(string address)
 	{
 		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+	}
+
+	[Test]
+	public void Decode_AcceptsUnknownReceiverWithoutThrowing()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu10lau6c5aa5ppd43djtq862jsd2za4d2nwd4d9lu9d28pu0rdnw5xanhpmzmgn8qmtdn4rf4sgvyzwqmz26sh82emgz3l2qgrx4zwxfsd9yrmuf4c"));
+		Assert.Equal(2, ua.Revision);
+		Assert.Equal(ZcashAddress.Decode(ValidUnifiedAddressOrchard).GetPoolReceiver<OrchardReceiver>(), ua.GetPoolReceiver<OrchardReceiver>());
 	}
 
 	[Test]

@@ -48,6 +48,11 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </remarks>
 	public abstract IReadOnlyList<ZcashAddress> Receivers { get; }
 
+	/// <summary>
+	/// Gets a value indicating whether this address contains a receiver whose typecode is not recognized.
+	/// </summary>
+	internal virtual bool HasUnrecognizedReceiver => false;
+
 	/// <inheritdoc cref="Create(IReadOnlyCollection{ZcashAddress})"/>
 	public static UnifiedAddress Create(params ZcashAddress[] receivers) => Create((IReadOnlyCollection<ZcashAddress>)receivers);
 
@@ -308,12 +313,14 @@ public abstract class UnifiedAddress : ZcashAddress
 		List<ZcashAddress> receiverAddresses = new(elements.Count);
 		UnifiedEncodingMetadata metadata = UnifiedEncodingMetadata.Default;
 		HashSet<byte> seenTypeCodes = new();
+		byte? previousTypeCode = null;
 		bool hasShieldedReceiver = false;
 		bool hasRecognizedTransparentReceiver = false;
 		bool hasPqReceiver = false;
 		bool hasP2pkhReceiver = false;
 		bool hasP2shReceiver = false;
 		bool hasLegacyTransparentOrSapling = false;
+		bool hasUnrecognizedReceiver = false;
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
 			if (!seenTypeCodes.Add(element.UnifiedTypeCode))
@@ -324,26 +331,60 @@ public abstract class UnifiedAddress : ZcashAddress
 				return false;
 			}
 
+			if (previousTypeCode is byte previous && element.UnifiedTypeCode < previous)
+			{
+				errorCode = DecodeError.Other;
+				errorMessage = Strings.UnifiedTypeCodesOutOfOrder;
+				result = null;
+				return false;
+			}
+
+			previousTypeCode = element.UnifiedTypeCode;
+
 			switch (element.UnifiedTypeCode)
 			{
 				case UnifiedTypeCodes.TransparentP2PKH:
+					if (!TryValidateReceiverLength(element.Content.Length, TransparentP2PKHReceiver.Length, out errorCode, out errorMessage))
+					{
+						result = null;
+						return false;
+					}
+
 					receiverAddresses.Add(new TransparentP2PKHAddress(new TransparentP2PKHReceiver(element.Content.Span), network));
 					hasRecognizedTransparentReceiver = true;
 					hasP2pkhReceiver = true;
 					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.TransparentP2SH:
+					if (!TryValidateReceiverLength(element.Content.Length, TransparentP2SHReceiver.Length, out errorCode, out errorMessage))
+					{
+						result = null;
+						return false;
+					}
+
 					receiverAddresses.Add(new TransparentP2SHAddress(new TransparentP2SHReceiver(element.Content.Span), network));
 					hasRecognizedTransparentReceiver = true;
 					hasP2shReceiver = true;
 					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.Sapling:
+					if (!TryValidateReceiverLength(element.Content.Length, SaplingReceiver.Length, out errorCode, out errorMessage))
+					{
+						result = null;
+						return false;
+					}
+
 					receiverAddresses.Add(new SaplingAddress(new SaplingReceiver(element.Content.Span), network));
 					hasShieldedReceiver = true;
 					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.Orchard:
+					if (!TryValidateReceiverLength(element.Content.Length, OrchardReceiver.Length, out errorCode, out errorMessage))
+					{
+						result = null;
+						return false;
+					}
+
 					receiverAddresses.Add(new OrchardAddress(new OrchardReceiver(element.Content.Span), network));
 					hasShieldedReceiver = true;
 					break;
@@ -377,6 +418,11 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				default:
+					if (element.UnifiedTypeCode < UnifiedTypeCodes.MustUnderstandTypeCodeStart)
+					{
+						hasUnrecognizedReceiver = true;
+					}
+
 					break;
 			}
 		}
@@ -432,11 +478,11 @@ public abstract class UnifiedAddress : ZcashAddress
 		{
 			result = metadata == UnifiedEncodingMetadata.Default
 				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)
-				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision) { Metadata = metadata };
+				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, hasUnrecognizedReceiver) { Metadata = metadata };
 		}
 		else
 		{
-			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision) { Metadata = metadata };
+			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, hasUnrecognizedReceiver) { Metadata = metadata };
 		}
 
 		return true;
@@ -455,6 +501,20 @@ public abstract class UnifiedAddress : ZcashAddress
 		{
 			return address.Length > hrp.Length && address.StartsWith(hrp, StringComparison.OrdinalIgnoreCase) && address[hrp.Length] == '1';
 		}
+	}
+
+	private static bool TryValidateReceiverLength(int actualLength, int expectedLength, [NotNullWhen(false)] out DecodeError? errorCode, [NotNullWhen(false)] out string? errorMessage)
+	{
+		if (actualLength != expectedLength)
+		{
+			errorCode = DecodeError.UnexpectedLength;
+			errorMessage = SharedStrings.FormatUnexpectedLength(expectedLength, actualLength);
+			return false;
+		}
+
+		errorCode = null;
+		errorMessage = null;
+		return true;
 	}
 
 	private static ReadOnlyCollection<ZcashAddress> GetReceiversInPreferredOrder(IReadOnlyCollection<ZcashAddress> addresses)

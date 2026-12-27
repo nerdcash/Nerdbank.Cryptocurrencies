@@ -418,7 +418,7 @@ public class ZcashAccount : INotifyPropertyChanged
 
 		if (address is UnifiedAddress ua)
 		{
-			if (ua.Receivers.Count == 0)
+			if (ua.Receivers.Count == 0 || ua.HasUnrecognizedReceiver)
 			{
 				isInternalAddress = null;
 				return false;

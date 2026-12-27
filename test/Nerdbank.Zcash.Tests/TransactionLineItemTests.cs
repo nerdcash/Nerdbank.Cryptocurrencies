@@ -31,6 +31,13 @@ public class TransactionLineItemTests : TestBase
 
 		TransparentP2PKHAddress transparent = (TransparentP2PKHAddress)ZcashAddress.Decode(ValidTransparentP2PKHAddress);
 		Assert.Equal(Pool.Transparent, new Transaction.LineItem(transparent, 1m, Memo.NoMemo).Pool);
+
+		UnifiedAddress zuOrchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj"));
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(zuOrchard, 1m, Memo.NoMemo).Pool);
+		Assert.Equal(Pool.Ironwood, (new Transaction.LineItem(zuOrchard, 1m, Memo.NoMemo) with { Pool = Pool.Ironwood }).Pool);
+
+		UnifiedAddress tuOrchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4"));
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(tuOrchard, 1m, Memo.NoMemo).Pool);
 	}
 
 	[Test]

@@ -228,6 +228,9 @@
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>此统一地址必须至少包含一个屏蔽接收方。</value>
   </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>此统一地址包含未按升序排列的类型代码。</value>
+  </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>不支持的交易版本 {version}。</value>
   </data>

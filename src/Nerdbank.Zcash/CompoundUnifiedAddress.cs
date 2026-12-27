@@ -18,10 +18,12 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	/// <param name="address">The Unified Address from which this instance was constructed.</param>
 	/// <param name="receivers">The embedded receivers in this unified address, in order of preference.</param>
 	/// <param name="revision"><inheritdoc cref="UnifiedAddress(string, int)" path="/param[@name='revision']"/></param>
-	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision)
+	/// <param name="hasUnrecognizedReceiver"><see langword="true" /> if the encoding contained an unrecognized receiver typecode.</param>
+	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision, bool hasUnrecognizedReceiver = false)
 		: base(address, revision)
 	{
 		this.receivers = receivers;
+		this.HasUnrecognizedReceiver = hasUnrecognizedReceiver;
 	}
 
 	/// <inheritdoc/>
@@ -29,6 +31,9 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 
 	/// <inheritdoc/>
 	public override IReadOnlyList<ZcashAddress> Receivers => this.receivers;
+
+	/// <inheritdoc/>
+	internal override bool HasUnrecognizedReceiver { get; }
 
 	/// <inheritdoc/>
 	internal override int ReceiverEncodingLength

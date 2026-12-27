@@ -228,6 +228,9 @@
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>Этот унифицированный адрес должен содержать хотя бы одного экранированного получателя.</value>
   </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>Этот унифицированный адрес содержит коды типов, расположенные не по возрастанию.</value>
+  </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Неподдерживаемая версия транзакции {version}.</value>
   </data>
