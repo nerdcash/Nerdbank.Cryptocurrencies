@@ -12,7 +12,11 @@ use crate::{
 use http::Uri;
 use nonempty::NonEmpty;
 use rusqlite::{Connection, named_params};
-use zcash_client_backend::data_api::{CoinbaseFilter, TransparentKeyOrigin, WalletRead};
+use zcash_client_backend::data_api::{
+    CoinbaseFilter, InputSource, TransparentKeyOrigin, WalletRead,
+    locking::{LockFilter, LockedInputPolicy},
+    wallet::SpendPurpose,
+};
 use zcash_client_backend::{
     data_api::wallet::{self, create_proposed_transactions, propose_shielding},
     keys::{UnifiedSpendingKey, transparent::TransparentKeyScope},
@@ -41,19 +45,36 @@ pub async fn shield_funds<P: AsRef<Path>>(
     // We want to be able to shield as soon as UTXOs appear in the mempool.
     let confirmations_policy = wallet::ConfirmationsPolicy::MIN;
 
-    let account_receivers = db
+    let target_height = db
         .data
         .get_target_and_anchor_heights(NonZeroU32::MIN)
-        .map_err(Error::from)
-        .and_then(|opt| {
-            opt.map(|(target, _)| target) // Include unconfirmed funds.
-                .ok_or_else(|| Error::SyncFirst)
-        })
-        .and_then(|target_height| {
-            db.data
-                .get_transparent_balances(account_uuid, target_height, confirmations_policy)
-                .map_err(Error::from)
-        })?;
+        .map_err(Error::from)?
+        .map(|(target, _)| target) // Include unconfirmed funds.
+        .ok_or(Error::SyncFirst)?;
+
+    let account_receivers = db
+        .data
+        .get_transparent_balances(account_uuid, target_height, confirmations_policy)
+        .map_err(Error::from)?;
+
+    // `get_transparent_balances` classifies spendable value for payments, which
+    // still require confirmations under `ConfirmationsPolicy::MIN`. Shielding
+    // with that policy may spend unconfirmed outputs, so thresholds use the
+    // outputs that `propose_shielding` itself will consider.
+    let mut shielding_balances = Vec::new();
+    let mut pq_shieldable = false;
+    for (receiver, (origin, _)) in &account_receivers {
+        let value =
+            shielding_spendable_value(&db.data, receiver, target_height, confirmations_policy)?;
+        if value < shielding_threshold {
+            continue;
+        }
+        if receiver.is_legacy() {
+            shielding_balances.push((*receiver, origin.clone()));
+        } else {
+            pq_shieldable = true;
+        }
+    }
 
     // If a specific address is specified, or balance only exists for one address, select the
     // value for that address.
@@ -67,21 +88,16 @@ pub async fn shield_funds<P: AsRef<Path>>(
     let from_addrs: Vec<TransparentReceiver> = match address {
         Some(addr) => {
             let receiver = TransparentReceiver::from(addr);
-            account_receivers
-                .get(&receiver)
-                .and_then(|(_, balance)| {
-                    (balance.spendable_value() >= shielding_threshold).then_some(receiver)
-                })
+            shielding_balances
+                .iter()
+                .find(|(candidate, _)| *candidate == receiver)
+                .map(|(candidate, _)| *candidate)
                 .into_iter()
                 .collect()
         }
         None => {
-            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
-                .into_iter()
-                .filter(|(receiver, (_, balance))| {
-                    receiver.is_legacy() && balance.spendable_value() >= shielding_threshold
-                })
-                .partition(|(_, (origin, _))| {
+            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) =
+                shielding_balances.into_iter().partition(|(_, origin)| {
                     matches!(
                         origin,
                         TransparentKeyOrigin::Derived {
@@ -105,8 +121,16 @@ pub async fn shield_funds<P: AsRef<Path>>(
     let mut result = Vec::new();
 
     if from_addrs.is_empty() {
+        if pq_shieldable && address.is_none() {
+            return Err(Error::InvalidArgument(
+                "Shielding post-quantum transparent funds is not supported.".to_string(),
+            ));
+        }
         // There are no transparent funds to shield; don't create a proposal.
-        return Ok(NonEmpty::from_vec(result).unwrap());
+        return Err(Error::InsufficientFunds {
+            required: shielding_threshold,
+            available: Zatoshis::ZERO,
+        });
     };
 
     let (change_strategy, input_selector) = zip317_helper(memo);
@@ -145,6 +169,30 @@ pub async fn shield_funds<P: AsRef<Path>>(
     }
 
     Ok(NonEmpty::from_vec(result).unwrap())
+}
+
+fn shielding_spendable_value(
+    wallet: &zcash_client_sqlite::WalletDb<Connection, Network, SystemClock, WalletRng>,
+    receiver: &TransparentReceiver,
+    target_height: zcash_client_backend::data_api::wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<Zatoshis, Error> {
+    let outputs = wallet
+        .get_spendable_transparent_outputs(
+            receiver,
+            target_height,
+            confirmations_policy,
+            SpendPurpose::Shielding,
+            CoinbaseFilter::AllTransparentOutputs,
+            LockFilter::Policy(&LockedInputPolicy::Exclude),
+        )
+        .map_err(Error::from)?;
+
+    outputs
+        .iter()
+        .map(|output| output.value())
+        .sum::<Option<Zatoshis>>()
+        .ok_or(Error::InvalidAmount)
 }
 
 /// Returns a list of unshielded UTXOs for the given account,

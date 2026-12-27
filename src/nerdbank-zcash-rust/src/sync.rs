@@ -546,10 +546,10 @@ async fn sync_scoped<P: AsRef<Path>>(
                                 );
                             }
                         } else {
-                            info!(
-                                "Skipping post-quantum receiver query for {}",
+                            return Err(Error::InvalidArgument(format!(
+                                "Post-quantum receiver history is not supported: {}",
                                 tia.lookup_address(&state.network)
-                            );
+                            )));
                         }
                     }
                 }

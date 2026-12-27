@@ -300,20 +300,25 @@ fn find_receiver_info(
                 });
             }
 
-            if let Some(transparent_addr) = ua.transparent().and_then(|receiver| receiver.legacy())
-            {
-                // For transparent, we need to find the account by checking if the address
-                // can be derived from any account's transparent key
-                if let Some((account_uuid, addr_str)) =
-                    find_transparent_receiver_info(conn, network, transparent_addr)?
-                {
-                    receiver_infos.push(ReceiverInfo {
-                        account_uuid,
-                        diversifier: None,
-                        transparent_address: Some(addr_str),
-                        pool: PoolType::Transparent,
-                        scope: None,
-                    });
+            if let Some(receiver) = ua.transparent() {
+                if let Some(transparent_addr) = receiver.legacy() {
+                    // For transparent, we need to find the account by checking if the address
+                    // can be derived from any account's transparent key
+                    if let Some((account_uuid, addr_str)) =
+                        find_transparent_receiver_info(conn, network, transparent_addr)?
+                    {
+                        receiver_infos.push(ReceiverInfo {
+                            account_uuid,
+                            diversifier: None,
+                            transparent_address: Some(addr_str),
+                            pool: PoolType::Transparent,
+                            scope: None,
+                        });
+                    }
+                } else {
+                    return Err(Error::InvalidArgument(
+                        "Post-quantum transparent receivers are not supported.".to_string(),
+                    ));
                 }
             }
         }
