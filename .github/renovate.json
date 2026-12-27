@@ -35,9 +35,19 @@
 			"allowedVersions": "!/-g[a-f0-9]+$/"
 		},
 		{
+			"matchManagers": ["cargo"],
+			"matchFileNames": ["Cargo.toml"],
+			"enabled": false
+		},
+		{
+			"matchManagers": ["cargo"],
+			"matchUpdateTypes": ["lockFileMaintenance"],
+			"enabled": true
+		},
+		{
 			"matchDatasources": ["crate"],
 			"matchDepNames": ["uniffi"],
-			"allowedVersions": "<=0.25"
+			"allowedVersions": "<=0.29.4"
 		}
 	]
 }

@@ -545,27 +545,13 @@ dependencies = [
 
 [[package]]
 name = "bip0039"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "568b6890865156d9043af490d4c4081c385dd68ea10acd6ca15733d511e6b51c"
-dependencies = [
- "hmac 0.12.1",
- "pbkdf2 0.12.2",
- "rand 0.8.5",
- "sha2 0.10.9",
- "unicode-normalization",
- "zeroize",
-]
-
-[[package]]
-name = "bip0039"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d58339ddac546e13214a6eea1318459d27068439565105257929527f023f38ed"
 dependencies = [
  "anyhow",
  "hmac 0.13.0",
- "pbkdf2 0.13.0",
+ "pbkdf2",
  "phf",
  "rand 0.10.5",
  "sha2 0.11.1",
@@ -3379,7 +3365,7 @@ name = "nerdbank-zcash-rust"
 version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
- "bip0039 0.12.0",
+ "bip0039",
  "cmake",
  "ff 0.14.0",
  "futures-util",
@@ -3798,17 +3784,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "password-hash"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
-dependencies = [
- "base64ct",
- "rand_core 0.6.4",
- "subtle",
-]
-
-[[package]]
 name = "pasta_curves"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3835,16 +3810,6 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
-
-[[package]]
-name = "pbkdf2"
-version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
-dependencies = [
- "digest 0.10.7",
- "password-hash",
-]
 
 [[package]]
 name = "pbkdf2"
@@ -4348,7 +4313,6 @@ version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34af8d1a0e25924bc5b7c43c079c942339d8f0a8b57c39049bef581b46327404"
 dependencies = [
- "libc",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
 ]
@@ -8170,7 +8134,7 @@ dependencies = [
  "ambassador",
  "assert_matches",
  "bech32",
- "bip0039 0.14.2",
+ "bip0039",
  "bip32",
  "bitflags 2.13.2",
  "bls12_381",
@@ -8242,7 +8206,7 @@ version = "0.17.0"
 dependencies = [
  "assert_matches",
  "bech32",
- "bip0039 0.14.2",
+ "bip0039",
  "bip32",
  "blake2b_simd",
  "bls12_381",
