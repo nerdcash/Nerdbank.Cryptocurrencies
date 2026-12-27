@@ -59,6 +59,11 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </summary>
 	internal virtual IReadOnlyList<UnrecognizedReceiver> UnrecognizedReceivers => Array.Empty<UnrecognizedReceiver>();
 
+	/// <summary>
+	/// Gets a value indicating whether the original encoding contained optional metadata that decoding ignored.
+	/// </summary>
+	internal virtual bool HasIgnoredMetadata => false;
+
 	/// <inheritdoc cref="Create(IReadOnlyCollection{ZcashAddress})"/>
 	public static UnifiedAddress Create(params ZcashAddress[] receivers) => Create((IReadOnlyCollection<ZcashAddress>)receivers);
 
@@ -85,7 +90,7 @@ public abstract class UnifiedAddress : ZcashAddress
 	{
 		Requires.NotNull(metadata);
 
-		if (metadata == this.Metadata)
+		if (metadata == this.Metadata && !this.HasIgnoredMetadata)
 		{
 			return this;
 		}
@@ -193,7 +198,7 @@ public abstract class UnifiedAddress : ZcashAddress
 		Requires.Argument(receivers.Count > 0, nameof(receivers), "Cannot create a unified address with no receivers.");
 		Requires.NotNull(metadata);
 
-		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision)
+		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision && !existingUnifiedAddress.HasIgnoredMetadata)
 		{
 			// If the only receiver is a UA that already satisfies the requested revision, just return it.
 			return existingUnifiedAddress;
@@ -342,6 +347,7 @@ public abstract class UnifiedAddress : ZcashAddress
 		bool hasP2shReceiver = false;
 		bool hasLegacyTransparentOrSapling = false;
 		bool hasUnrecognizedReceiver = false;
+		bool hasIgnoredMetadata = false;
 		List<UnrecognizedReceiver> unrecognizedReceivers = new();
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
@@ -447,6 +453,11 @@ public abstract class UnifiedAddress : ZcashAddress
 						hasUnrecognizedReceiver = true;
 						unrecognizedReceivers.Add(new UnrecognizedReceiver(element.UnifiedTypeCode, element.Content));
 					}
+					else
+					{
+						// ZIP-316 requires consumers to ignore unknown optional metadata.
+						hasIgnoredMetadata = true;
+					}
 
 					break;
 			}
@@ -504,12 +515,12 @@ public abstract class UnifiedAddress : ZcashAddress
 		else if (receiverAddresses.Count == 1 && !hasUnrecognizedReceiver && receiverAddresses[0] is TransparentPqAddress pqAddr && revision == 2)
 		{
 			result = metadata == UnifiedEncodingMetadata.Default
-				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)
-				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers) { Metadata = metadata };
+				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network, hasIgnoredMetadata)
+				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers, hasIgnoredMetadata) { Metadata = metadata };
 		}
 		else
 		{
-			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers) { Metadata = metadata };
+			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision, network, unrecognizedReceivers, hasIgnoredMetadata) { Metadata = metadata };
 		}
 
 		return true;

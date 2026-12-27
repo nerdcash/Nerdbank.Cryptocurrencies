@@ -333,6 +333,36 @@ public class TransparentPqAddressTests : TestBase
 	}
 
 	[Test]
+	public void WithMetadata_RemovesIgnoredOptionalMetadata()
+	{
+		TransparentPqReceiver receiver = CreateSpecReceiver();
+		byte[] receiverBytes = new byte[TransparentPqReceiver.Length];
+		receiver.Encode(receiverBytes);
+		string address = UnifiedEncoding.EncodeItems(
+			"tu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(UnifiedTypeCodes.TransparentPqP2SH, receiverBytes),
+				(0xc0, new byte[] { 0x01 }),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, decoded.Metadata);
+		Assert.Equal(receiver, decoded.GetPoolReceiver<TransparentPqReceiver>());
+
+		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
+		Assert.NotEqual(address, cleared.Address);
+		Assert.False(cleared.HasIgnoredMetadata);
+		Assert.StartsWith("tu1", cleared.Address);
+		Assert.Equal(receiver, cleared.GetPoolReceiver<TransparentPqReceiver>());
+
+		UnifiedAddress redecoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(cleared.Address));
+		Assert.False(redecoded.HasIgnoredMetadata);
+		Assert.Equal(cleared.Address, redecoded.WithMetadata(UnifiedEncodingMetadata.Default).Address);
+	}
+
+	[Test]
 	public void WithMetadata_PreservesPqReceiver()
 	{
 		TransparentPqAddress address = new(CreateSpecReceiver());

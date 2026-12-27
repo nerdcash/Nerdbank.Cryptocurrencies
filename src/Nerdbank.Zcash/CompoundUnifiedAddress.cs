@@ -20,12 +20,14 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	/// <param name="revision"><inheritdoc cref="UnifiedAddress(string, int)" path="/param[@name='revision']"/></param>
 	/// <param name="network">The network encoded by the address prefix.</param>
 	/// <param name="unrecognizedReceivers">Unrecognized receivers retained from the original encoding.</param>
-	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision, ZcashNetwork network, IReadOnlyList<UnrecognizedReceiver>? unrecognizedReceivers = null)
+	/// <param name="hasIgnoredMetadata">Whether the original encoding contained optional metadata that decoding ignored.</param>
+	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision, ZcashNetwork network, IReadOnlyList<UnrecognizedReceiver>? unrecognizedReceivers = null, bool hasIgnoredMetadata = false)
 		: base(address, revision)
 	{
 		this.receivers = receivers;
 		this.Network = network;
 		this.UnrecognizedReceivers = unrecognizedReceivers ?? Array.Empty<UnrecognizedReceiver>();
+		this.HasIgnoredMetadata = hasIgnoredMetadata;
 	}
 
 	/// <inheritdoc/>
@@ -42,6 +44,9 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 
 	/// <inheritdoc/>
 	internal override IReadOnlyList<UnrecognizedReceiver> UnrecognizedReceivers { get; }
+
+	/// <inheritdoc/>
+	internal override bool HasIgnoredMetadata { get; }
 
 	/// <inheritdoc/>
 	internal override int ReceiverEncodingLength

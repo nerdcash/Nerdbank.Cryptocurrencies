@@ -151,6 +151,25 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void WithMetadata_RemovesIgnoredOptionalMetadata()
+	{
+		const string address = "zu1d4k4xwl46nv5n004k7fh3qplc83xeyzrwn2cn682ndcdu6vhfepes5nsk0kxdn0xuluj5n5zdr5et6s36sjtmk6fej6gchqf6aqf4fqam3f9c";
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, decoded.Metadata);
+
+		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
+		Assert.NotEqual(address, cleared.Address);
+		Assert.False(cleared.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, cleared.Metadata);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), cleared.GetPoolReceiver<OrchardReceiver>());
+
+		UnifiedAddress redecoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(cleared.Address));
+		Assert.False(redecoded.HasIgnoredMetadata);
+		Assert.Equal(cleared.Address, redecoded.WithMetadata(UnifiedEncodingMetadata.Default).Address);
+	}
+
+	[Test]
 	public void WithMetadata_PreservesUnrecognizedReceiver()
 	{
 		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));

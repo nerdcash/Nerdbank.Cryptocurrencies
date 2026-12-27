@@ -22,7 +22,7 @@ public class TransparentPqAddress : UnifiedAddress
 	private readonly ZcashNetwork network;
 	private ReadOnlyCollection<ZcashAddress>? receivers;
 
-	/// <inheritdoc cref="TransparentPqAddress(string, in TransparentPqReceiver, ZcashNetwork)"/>
+	/// <inheritdoc cref="TransparentPqAddress(string, in TransparentPqReceiver, ZcashNetwork, bool)"/>
 	public TransparentPqAddress(in TransparentPqReceiver receiver, ZcashNetwork network = ZcashNetwork.MainNet)
 		: base(CreateAddress(receiver, network, UnifiedEncodingMetadata.Default), revision: 2)
 	{
@@ -36,11 +36,13 @@ public class TransparentPqAddress : UnifiedAddress
 	/// <param name="address"><inheritdoc cref="ZcashAddress(string)" path="/param"/></param>
 	/// <param name="receiver">The encoded receiver.</param>
 	/// <param name="network">The network to which this address belongs.</param>
-	internal TransparentPqAddress(string address, in TransparentPqReceiver receiver, ZcashNetwork network)
+	/// <param name="hasIgnoredMetadata">Whether the original encoding contained optional metadata that decoding ignored.</param>
+	internal TransparentPqAddress(string address, in TransparentPqReceiver receiver, ZcashNetwork network, bool hasIgnoredMetadata = false)
 		: base(address, revision: 2)
 	{
 		this.receiver = receiver;
 		this.network = network;
+		this.HasIgnoredMetadata = hasIgnoredMetadata;
 	}
 
 	/// <inheritdoc/>
@@ -51,6 +53,9 @@ public class TransparentPqAddress : UnifiedAddress
 
 	/// <inheritdoc/>
 	public override IReadOnlyList<ZcashAddress> Receivers => this.receivers ??= new ReadOnlyCollection<ZcashAddress>(new[] { this });
+
+	/// <inheritdoc/>
+	internal override bool HasIgnoredMetadata { get; }
 
 	/// <inheritdoc/>
 	internal override byte UnifiedTypeCode => TransparentPqReceiver.UnifiedReceiverTypeCode;
