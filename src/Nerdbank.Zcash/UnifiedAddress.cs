@@ -174,27 +174,40 @@ public abstract class UnifiedAddress : ZcashAddress
 		}
 
 		bool hasShieldedAddress = false;
-		bool hasTransparentAddress = false;
+		bool hasLegacyTransparentAddress = false;
+		bool hasPqTransparentAddress = false;
 		ZcashNetwork? network = null;
 		foreach (ZcashAddress receiver in receivers)
 		{
+			byte typeCode;
 			try
 			{
-				hasShieldedAddress |= receiver.UnifiedTypeCode > UnifiedTypeCodes.TransparentP2SH;
+				typeCode = receiver.UnifiedTypeCode;
 			}
 			catch (NotSupportedException ex)
 			{
 				throw new ArgumentException("Unified Addresses with multiple receivers cannot be specified as one receiver in another UA.", ex);
 			}
 
-			if (receiver is TransparentAddress)
+			hasShieldedAddress |= receiver.HasShieldedReceiver;
+
+			if (typeCode == UnifiedTypeCodes.TransparentPqP2SH)
 			{
-				if (hasTransparentAddress)
+				if (hasPqTransparentAddress)
+				{
+					throw new ArgumentException("Unified Addresses may carry at most one post-quantum transparent receiver.");
+				}
+
+				hasPqTransparentAddress = true;
+			}
+			else if (receiver is TransparentAddress || typeCode is UnifiedTypeCodes.TransparentP2PKH or UnifiedTypeCodes.TransparentP2SH)
+			{
+				if (hasLegacyTransparentAddress)
 				{
 					throw new ArgumentException("Unified Addresses may carry at most one transparent address.");
 				}
 
-				hasTransparentAddress = true;
+				hasLegacyTransparentAddress = true;
 			}
 
 			if (network is null)
@@ -207,18 +220,35 @@ public abstract class UnifiedAddress : ZcashAddress
 			}
 		}
 
-		int revision = Math.Max(minimumRevision, metadata.HasMustUnderstandMetadata || !hasShieldedAddress ? 1 : 0);
-
-		string humanReadablePart = (network, revision) switch
+		if (hasPqTransparentAddress && (hasLegacyTransparentAddress || receivers.Any(r => r.UnifiedTypeCode == UnifiedTypeCodes.Sapling)))
 		{
-			(ZcashNetwork.MainNet, 0) => HumanReadablePart.R0.MainNet,
-			(ZcashNetwork.TestNet, 0) => HumanReadablePart.R0.TestNet,
-			(ZcashNetwork.MainNet, 1) => HumanReadablePart.R1.MainNet,
-			(ZcashNetwork.TestNet, 1) => HumanReadablePart.R1.TestNet,
+			throw new ArgumentException(Strings.PqReceiverCombinationNotAllowed, nameof(receivers));
+		}
+
+		int revision = hasPqTransparentAddress
+			? Math.Max(minimumRevision, 2)
+			: Math.Max(minimumRevision, metadata.HasMustUnderstandMetadata || !hasShieldedAddress ? 1 : 0);
+
+		string humanReadablePart = (network, revision, hasPqTransparentAddress || hasLegacyTransparentAddress) switch
+		{
+			(ZcashNetwork.MainNet, 0, _) => HumanReadablePart.R0.MainNet,
+			(ZcashNetwork.TestNet, 0, _) => HumanReadablePart.R0.TestNet,
+			(ZcashNetwork.MainNet, 1, _) => HumanReadablePart.R1.MainNet,
+			(ZcashNetwork.TestNet, 1, _) => HumanReadablePart.R1.TestNet,
+			(ZcashNetwork.MainNet, 2, true) => HumanReadablePart.R2.Transparent.MainNet,
+			(ZcashNetwork.TestNet, 2, true) => HumanReadablePart.R2.Transparent.TestNet,
+			(ZcashNetwork.MainNet, 2, false) => HumanReadablePart.R2.Shielded.MainNet,
+			(ZcashNetwork.TestNet, 2, false) => HumanReadablePart.R2.Shielded.TestNet,
 			_ => throw new NotSupportedException(),
 		};
 
 		string unifiedChars = UnifiedEncoding.Encode(humanReadablePart, receivers.Cast<IUnifiedEncodingElement>(), metadata);
+
+		if (receivers.Count == 1 && hasPqTransparentAddress && metadata == UnifiedEncodingMetadata.Default)
+		{
+			TransparentPqReceiver pqReceiver = receivers.Single().GetPoolReceiver<TransparentPqReceiver>() ?? throw new ArgumentException(Strings.PqReceiverCombinationNotAllowed, nameof(receivers));
+			return new TransparentPqAddress(unifiedChars, pqReceiver, network!.Value) { Metadata = metadata };
+		}
 
 		return new CompoundUnifiedAddress(unifiedChars, new(GetReceiversInPreferredOrder(receivers)), revision)
 		{
@@ -255,6 +285,16 @@ public abstract class UnifiedAddress : ZcashAddress
 				network = ZcashNetwork.TestNet;
 				revision = 1;
 				break;
+			case HumanReadablePart.R2.Shielded.MainNet:
+			case HumanReadablePart.R2.Transparent.MainNet:
+				network = ZcashNetwork.MainNet;
+				revision = 2;
+				break;
+			case HumanReadablePart.R2.Shielded.TestNet:
+			case HumanReadablePart.R2.Transparent.TestNet:
+				network = ZcashNetwork.TestNet;
+				revision = 2;
+				break;
 			default:
 				errorCode = DecodeError.UnrecognizedHRP;
 				errorMessage = Strings.UnrecognizedAddress;
@@ -262,24 +302,60 @@ public abstract class UnifiedAddress : ZcashAddress
 				return false;
 		}
 
+		bool shieldedOnlyPrefix = humanReadablePart is HumanReadablePart.R2.Shielded.MainNet or HumanReadablePart.R2.Shielded.TestNet;
+		bool transparentIncludingPrefix = humanReadablePart is HumanReadablePart.R2.Transparent.MainNet or HumanReadablePart.R2.Transparent.TestNet;
+
 		// Walk over each receiver.
 		List<ZcashAddress> receiverAddresses = new(elements.Count);
 		UnifiedEncodingMetadata metadata = UnifiedEncodingMetadata.Default;
+		bool hasShieldedReceiver = false;
+		bool hasRecognizedTransparentReceiver = false;
+		bool hasPqReceiver = false;
+		bool hasUnrecognizedReceiver = false;
+		bool hasLegacyTransparentOrSapling = false;
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
 			switch (element.UnifiedTypeCode)
 			{
 				case UnifiedTypeCodes.TransparentP2PKH:
 					receiverAddresses.Add(new TransparentP2PKHAddress(new TransparentP2PKHReceiver(element.Content.Span), network));
+					hasRecognizedTransparentReceiver = true;
+					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.TransparentP2SH:
 					receiverAddresses.Add(new TransparentP2SHAddress(new TransparentP2SHReceiver(element.Content.Span), network));
+					hasRecognizedTransparentReceiver = true;
+					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.Sapling:
 					receiverAddresses.Add(new SaplingAddress(new SaplingReceiver(element.Content.Span), network));
+					hasShieldedReceiver = true;
+					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.Orchard:
 					receiverAddresses.Add(new OrchardAddress(new OrchardReceiver(element.Content.Span), network));
+					hasShieldedReceiver = true;
+					break;
+				case UnifiedTypeCodes.TransparentPqP2SH:
+					if (element.Content.Length != TransparentPqReceiver.Length)
+					{
+						errorCode = DecodeError.UnexpectedLength;
+						errorMessage = Strings.FormatPqReceiverInvalidLength(TransparentPqReceiver.Length);
+						result = null;
+						return false;
+					}
+
+					if (hasPqReceiver)
+					{
+						errorCode = DecodeError.Other;
+						errorMessage = Strings.PqReceiverCombinationNotAllowed;
+						result = null;
+						return false;
+					}
+
+					receiverAddresses.Add(new TransparentPqAddress(new TransparentPqReceiver(element.Content.Span), network));
+					hasRecognizedTransparentReceiver = true;
+					hasPqReceiver = true;
 					break;
 				case >= UnifiedTypeCodes.MustUnderstandTypeCodeStart and <= UnifiedTypeCodes.MustUnderstandTypeCodeEnd when revision == 0:
 					errorCode = DecodeError.MustUnderstandMetadataNotAllowed;
@@ -297,26 +373,110 @@ public abstract class UnifiedAddress : ZcashAddress
 					errorMessage = Strings.FormatUnrecognizedMustUnderstandMetadata(element.UnifiedTypeCode.ToString("x2"));
 					result = null;
 					return false;
+				default:
+					if (element.UnifiedTypeCode < UnifiedTypeCodes.MustUnderstandTypeCodeStart)
+					{
+						hasUnrecognizedReceiver = true;
+					}
+
+					break;
 			}
 		}
 
-		// If we parsed exactly one Orchard receiver, just return it as its own address.
+		if (hasPqReceiver && hasLegacyTransparentOrSapling)
+		{
+			errorCode = DecodeError.Other;
+			errorMessage = Strings.PqReceiverCombinationNotAllowed;
+			result = null;
+			return false;
+		}
+
+		if (shieldedOnlyPrefix && (hasRecognizedTransparentReceiver || hasPqReceiver))
+		{
+			errorCode = DecodeError.Other;
+			errorMessage = Strings.TransparentReceiverNotAllowedInZuAddress;
+			result = null;
+			return false;
+		}
+
+		if (transparentIncludingPrefix && !hasRecognizedTransparentReceiver && !hasUnrecognizedReceiver)
+		{
+			errorCode = DecodeError.Other;
+			errorMessage = Strings.TuAddressRequiresTransparentReceiver;
+			result = null;
+			return false;
+		}
+
+		if (revision == 0 && !hasShieldedReceiver)
+		{
+			errorCode = DecodeError.Other;
+			errorMessage = Strings.UnifiedAddressRequiresShieldedReceiver;
+			result = null;
+			return false;
+		}
+
+		if (receiverAddresses.Count == 0)
+		{
+			errorCode = DecodeError.Other;
+			errorMessage = Strings.UnrecognizedAddress;
+			result = null;
+			return false;
+		}
+
+		// If we parsed exactly one Orchard receiver from a Revision 0 address, just return it as its own address.
 		errorCode = null;
 		errorMessage = null;
-		result = receiverAddresses.Count == 1 && receiverAddresses[0] is OrchardAddress orchardAddr && orchardAddr.Metadata == metadata
-			? orchardAddr.WithMetadata(metadata)
-			: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision) { Metadata = metadata };
+		if (receiverAddresses.Count == 1 && receiverAddresses[0] is OrchardAddress orchardAddr && orchardAddr.Metadata == metadata && revision == 0)
+		{
+			result = orchardAddr.WithMetadata(metadata);
+		}
+		else if (receiverAddresses.Count == 1 && receiverAddresses[0] is TransparentPqAddress pqAddr)
+		{
+			result = metadata == UnifiedEncodingMetadata.Default
+				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)
+				: new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision) { Metadata = metadata };
+		}
+		else
+		{
+			result = new CompoundUnifiedAddress(address, new(GetReceiversInPreferredOrder(receiverAddresses)), revision) { Metadata = metadata };
+		}
+
 		return true;
+	}
+
+	/// <summary>
+	/// Checks whether a given string looks like a Revision 2 transparent-including Unified Address.
+	/// </summary>
+	/// <param name="address">The address to test.</param>
+	/// <returns><see langword="true" /> if the address is likely a <c>tu</c> Unified Address; otherwise <see langword="false" />.</returns>
+	internal static bool LooksLikeRevision2TransparentAddress(ReadOnlySpan<char> address)
+	{
+		return StartsWithHrp(address, HumanReadablePart.R2.Transparent.MainNet) || StartsWithHrp(address, HumanReadablePart.R2.Transparent.TestNet);
+
+		static bool StartsWithHrp(ReadOnlySpan<char> address, string hrp)
+		{
+			return address.Length > hrp.Length && address.StartsWith(hrp, StringComparison.OrdinalIgnoreCase) && address[hrp.Length] == '1';
+		}
 	}
 
 	private static ReadOnlyCollection<ZcashAddress> GetReceiversInPreferredOrder(IReadOnlyCollection<ZcashAddress> addresses)
 	{
-		// Although the UA encoding requires the receivers to be sorted in ascending Type Code order,
-		// we want to list receivers in order of preference, which is the opposite.
+		// ZIP-316 preference order is Orchard, Sapling, post-quantum transparent, then P2SH/P2PKH.
+		// Encoding order is ascending typecode and is independent of this list.
 		List<ZcashAddress> sortedAddresses = addresses.ToList();
-		sortedAddresses.Sort((a, b) => -a.UnifiedTypeCode.CompareTo(b.UnifiedTypeCode));
+		sortedAddresses.Sort((a, b) => GetPreferenceRank(a).CompareTo(GetPreferenceRank(b)));
 		return new(sortedAddresses);
 	}
+
+	private static int GetPreferenceRank(ZcashAddress address) => address.UnifiedTypeCode switch
+	{
+		UnifiedTypeCodes.Orchard => 0,
+		UnifiedTypeCodes.Sapling => 1,
+		UnifiedTypeCodes.TransparentPqP2SH => 2,
+		UnifiedTypeCodes.TransparentP2SH => 3,
+		UnifiedTypeCodes.TransparentP2PKH => 4,
+		_ => 5,
+	};
 
 	/// <summary>
 	/// The human readable parts for Unified Addresses.
@@ -353,6 +513,44 @@ public abstract class UnifiedAddress : ZcashAddress
 			/// The human-readable part of a Unified Address on testnet, revision 1.
 			/// </summary>
 			internal const string TestNet = $"{MainNet}test";
+		}
+
+		/// <summary>
+		/// For UA revision 2.
+		/// </summary>
+		internal static class R2
+		{
+			/// <summary>
+			/// Shielded-only Revision 2 Unified Addresses.
+			/// </summary>
+			internal static class Shielded
+			{
+				/// <summary>
+				/// The human-readable part of a shielded-only Unified Address on mainnet, revision 2.
+				/// </summary>
+				internal const string MainNet = "zu";
+
+				/// <summary>
+				/// The human-readable part of a shielded-only Unified Address on testnet, revision 2.
+				/// </summary>
+				internal const string TestNet = $"{MainNet}test";
+			}
+
+			/// <summary>
+			/// Transparent-including Revision 2 Unified Addresses.
+			/// </summary>
+			internal static class Transparent
+			{
+				/// <summary>
+				/// The human-readable part of a transparent-including Unified Address on mainnet, revision 2.
+				/// </summary>
+				internal const string MainNet = "tu";
+
+				/// <summary>
+				/// The human-readable part of a transparent-including Unified Address on testnet, revision 2.
+				/// </summary>
+				internal const string TestNet = $"{MainNet}test";
+			}
 		}
 	}
 }

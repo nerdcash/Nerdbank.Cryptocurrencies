@@ -39,7 +39,8 @@ static TransparentAddress? ExtractTransparentAddress(string address)
 You can then take this transparent address and use it in your existing payment system.
 
 There are other address types of course.
-You can check for `SaplingAddress` and `OrchardAddress` (or even the deprecated `SproutAddress`).
+You can check for `SaplingAddress`, `OrchardAddress`, and `TransparentPqAddress` (or even the deprecated `SproutAddress`).
+A post-quantum destination is itself a Revision 2 `tu` Unified Address, so `GetPoolReceiver<TransparentPqReceiver>()` is the reliable way to detect it.
 
 ## Extracting the raw receivers for cryptographic parameters
 
@@ -68,6 +69,10 @@ static bool TrySendZec(string address, decimal amount)
     else if (addr.GetPoolReceiver<TransparentP2PKHReceiver>() is { } p2pkh)
     {
         SendCryptoToTransparent(p2pkh.ValidatingKeyHash, amount);
+    }
+    else if (addr.GetPoolReceiver<TransparentPqReceiver>() is { } pq)
+    {
+        SendCryptoToPostQuantumTransparent(pq.Scheme, pq.Commitment, amount);
     }
     else
     {

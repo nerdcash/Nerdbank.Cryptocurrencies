@@ -76,6 +76,8 @@ public class ZcashAddressTests : TestBase
 	[Arguments(ValidTransparentP2PKHAddress, typeof(TransparentP2PKHAddress))]
 	[Arguments(ValidTransparentP2SHAddress, typeof(TransparentP2SHAddress))]
 	[Arguments(ValidTexAddress, typeof(TexAddress))]
+	[Arguments("tutest1zrphze6tmkl60jytvaj5cp088kzlz6t698ey8m5ym9an9d03spemy6pjssejp8485mspu0d8wws84namazud8edmhe55z25hcauuhc4uy5hqew5t5kjq24a2xc5x7w9k93p85ddp0m5d3qxvuagm4td39yn4vgzh", typeof(UnifiedAddress))]
+	[Arguments("tu1xutrwp58eyuhxztt0ek2vhlpna77cnrwuapna83lrhsmxcfrs58zzy89t2sk0c0d2t2est09d8neuh864u0adx2g", typeof(TransparentPqAddress))]
 	public void Decode_ReturnsAppropriateType(string address, object expectedKind)
 	{
 		// The parameter is typed as object rather than Type because TUnit's generated metadata for a Type parameter

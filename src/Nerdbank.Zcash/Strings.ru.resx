@@ -177,6 +177,12 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>Никакая памятка не может быть предоставлена, когда приемник является прозрачным адресом.</value>
   </data>
+  <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
+    <value>Унифицированный адрес с постквантовым прозрачным получателем может дополнительно содержать только получателя Orchard.</value>
+  </data>
+  <data name="PqReceiverInvalidLength" xml:space="preserve">
+    <value>Постквантовый прозрачный получатель должен содержать ровно {length} байт.</value>
+  </data>
   <data name="MixingNetworksInUANotAllowed" xml:space="preserve">
     <value>Все приемники должны поступать из одной и той же сети Zcash.</value>
   </data>
@@ -209,6 +215,15 @@
   </data>
   <data name="UnrecognizedScheme" xml:space="preserve">
     <value>Ожидаемое '{expected}' схема, но обнаружила «{actual}» вместо этого.</value>
+  </data>
+  <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
+    <value>Унифицированный адрес редакции 2 только для экранированных средств не должен содержать прозрачных получателей.</value>
+  </data>
+  <data name="TuAddressRequiresTransparentReceiver" xml:space="preserve">
+    <value>Унифицированный адрес редакции 2 с прозрачными получателями должен содержать прозрачного получателя.</value>
+  </data>
+  <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
+    <value>Этот унифицированный адрес должен содержать хотя бы одного экранированного получателя.</value>
   </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Неподдерживаемая версия транзакции {version}.</value>

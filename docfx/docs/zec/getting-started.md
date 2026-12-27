@@ -17,7 +17,8 @@ This project [sponsored in part](https://zfnd.org/wp-content/uploads/2023/04/Uni
 
 ## Features
 
-- Full support for Unified Addresses (ZIP-316) rev. 1
+- Full support for Unified Addresses (ZIP-316), including Revision 2 `zu`/`tu` encodings
+- Post-quantum transparent receivers and `tu` addresses (ZIP-273)
 - Lightwallet client functionality
 - Receive via transparent, sapling and orchard pools
 - Auto-shielding

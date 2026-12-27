@@ -1,0 +1,281 @@
+// Copyright (c) IronPigeon, LLC. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Nerdbank.Cryptocurrencies;
+
+public class TransparentPqAddressTests : TestBase
+{
+	/// <summary>
+	/// Testnet Revision 2 <c>tu</c> address from the upstream <c>zcash_address</c> test
+	/// <c>testnet_tu_address_with_typecode_4_roundtrips</c>.
+	/// </summary>
+	private const string UpstreamTestNetOrchardAndPq = "tutest1zrphze6tmkl60jytvaj5cp088kzlz6t698ey8m5ym9an9d03spemy6pjssejp8485mspu0d8wws84namazud8edmhe55z25hcauuhc4uy5hqew5t5kjq24a2xc5x7w9k93p85ddp0m5d3qxvuagm4td39yn4vgzh";
+
+	/// <summary>
+	/// Mainnet Revision 2 <c>tu</c> address carrying only the ZIP-273 worked-example PQ receiver.
+	/// </summary>
+	private const string SpecExampleMainNetPqOnly = "tu1xutrwp58eyuhxztt0ek2vhlpna77cnrwuapna83lrhsmxcfrs58zzy89t2sk0c0d2t2est09d8neuh864u0adx2g";
+
+	/// <summary>
+	/// Testnet Revision 2 <c>tu</c> address carrying only the ZIP-273 worked-example PQ receiver.
+	/// </summary>
+	private const string SpecExampleTestNetPqOnly = "tutest12qh6pvgs62udvmgmlfv782s00v5zgjdn8zezxnmeslhwcew2k4xkfac3gtvrpdvs948m9njpyn09lx5w7c5c2tka";
+
+	/// <summary>
+	/// The single-key body from the ZIP-273 worked example.
+	/// </summary>
+	private static readonly byte[] SpecExampleBody = Convert.FromHexString("28c7dafd90b356690c2fc2e5f89bbe5174172acde07a43fca7707acc43382bdc05806b20424cc28f12ba");
+
+	/// <summary>
+	/// The commitment from the worked example in ZIP-273.
+	/// </summary>
+	private static readonly byte[] SpecExampleCommitment = Convert.FromHexString("17dd8d3d7131697cd5ed50ee385fa59086385a1ae1297a4c4f90edd7b0608ac2");
+
+	private readonly ITestOutputHelper logger;
+
+	public TransparentPqAddressTests()
+	{
+		this.logger = TestOutputHelper.Instance;
+	}
+
+	[Test, MatrixDataSource]
+	public void Create_RoundTrip(ZcashNetwork network)
+	{
+		TransparentPqReceiver receiver = CreateSpecReceiver();
+		TransparentPqAddress address = new(receiver, network);
+		this.logger.WriteLine(address);
+
+		Assert.Equal(network, address.Network);
+		Assert.Equal(2, address.Revision);
+		Assert.False(address.HasShieldedReceiver);
+		Assert.StartsWith(network == ZcashNetwork.MainNet ? "tu1" : "tutest1", address.Address);
+		Assert.Equal(network == ZcashNetwork.MainNet ? SpecExampleMainNetPqOnly : SpecExampleTestNetPqOnly, address.Address);
+		Assert.Equal(receiver, address.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Null(address.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(TransparentPqReceiver.BonsaiScheme, receiver.Scheme);
+		Assert.True(SpecExampleCommitment.AsSpan().SequenceEqual(receiver.Commitment));
+
+		ZcashAddress decoded = ZcashAddress.Decode(address.Address);
+		TransparentPqAddress parsed = Assert.IsAssignableFrom<TransparentPqAddress>(decoded);
+		Assert.Equal(address.Address, parsed.Address);
+		Assert.Equal(receiver, parsed.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Equal(address, parsed);
+	}
+
+	[Test]
+	public void SpecExampleCommitment_MatchesZip273Body()
+	{
+		Span<byte> hash = stackalloc byte[32];
+		Blake2B.ComputeHash(SpecExampleBody, hash, new Blake2B.Config { Personalization = "ZcashIP273Script"u8, OutputSizeInBytes = 32 });
+		Assert.True(SpecExampleCommitment.AsSpan().SequenceEqual(hash));
+	}
+
+	[Test]
+	public void Decode_UpstreamTestNetOrchardAndPq()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(UpstreamTestNetOrchardAndPq));
+		Assert.Equal(UpstreamTestNetOrchardAndPq, ua.Address);
+		Assert.Equal(ZcashNetwork.TestNet, ua.Network);
+		Assert.Equal(2, ua.Revision);
+		Assert.True(ua.HasShieldedReceiver);
+		Assert.Equal(2, ua.Receivers.Count);
+		Assert.IsAssignableFrom<OrchardAddress>(ua.Receivers[0]);
+		Assert.IsAssignableFrom<TransparentPqAddress>(ua.Receivers[1]);
+		Assert.NotNull(ua.GetPoolReceiver<OrchardReceiver>());
+		Assert.NotNull(ua.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Null(ua.GetPoolReceiver<SaplingReceiver>());
+		Assert.Null(ua.GetPoolReceiver<TransparentP2PKHReceiver>());
+	}
+
+	[Test]
+	public void Create_OrchardAndPq_PrefersOrchard()
+	{
+		OrchardAddress orchard = (OrchardAddress)ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		TransparentPqAddress pq = new(CreateSpecReceiver());
+		UnifiedAddress ua = UnifiedAddress.Create(orchard, pq);
+		this.logger.WriteLine(ua);
+
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith("tu1", ua.Address);
+		Assert.True(ua.HasShieldedReceiver);
+		Assert.Equal(new ZcashAddress[] { orchard, pq }, ua.Receivers);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), ua.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(pq.GetPoolReceiver<TransparentPqReceiver>(), ua.GetPoolReceiver<TransparentPqReceiver>());
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(ua.Address));
+		Assert.Equal(ua.Address, decoded.Address);
+		Assert.Equal(ua.GetPoolReceiver<TransparentPqReceiver>(), decoded.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Equal(ua.GetPoolReceiver<OrchardReceiver>(), decoded.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
+	public void Create_OrchardAndPq_TestNet()
+	{
+		OrchardAddress orchard = (OrchardAddress)ZcashAddress.Decode(ValidUnifiedAddressOrchardTestNet);
+		TransparentPqAddress pq = new(CreateSpecReceiver(), ZcashNetwork.TestNet);
+		UnifiedAddress ua = UnifiedAddress.Create(orchard, pq);
+
+		Assert.StartsWith("tutest1", ua.Address);
+		Assert.Equal(ZcashNetwork.TestNet, ua.Network);
+		Assert.Equal(2, ua.Revision);
+	}
+
+	[Test]
+	public void UnknownScheme_IsAccepted()
+	{
+		byte[] commitment = SpecExampleCommitment;
+		TransparentPqReceiver receiver = new(0xFF, commitment);
+		TransparentPqAddress address = new(receiver);
+		TransparentPqReceiver decoded = ZcashAddress.Decode(address.Address).GetPoolReceiver<TransparentPqReceiver>() ?? throw new InvalidOperationException("Missing PQ receiver.");
+		Assert.Equal((byte)0xFF, decoded.Scheme);
+	}
+
+	[Test]
+	public void Receiver_RejectsWrongLength()
+	{
+		Assert.Throws<ArgumentException>(() => new TransparentPqReceiver(new byte[32]));
+		Assert.Throws<ArgumentException>(() => new TransparentPqReceiver(new byte[34]));
+		Assert.Throws<ArgumentException>(() => new TransparentPqReceiver(1, new byte[31]));
+	}
+
+	[Test]
+	public void Create_RejectsPqWithSapling()
+	{
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(
+			ZcashAddress.Decode(ValidSaplingAddress),
+			new TransparentPqAddress(CreateSpecReceiver())));
+	}
+
+	[Test]
+	public void Create_RejectsPqWithP2PKH()
+	{
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(
+			ZcashAddress.Decode(ValidTransparentP2PKHAddress),
+			new TransparentPqAddress(CreateSpecReceiver()),
+			ZcashAddress.Decode(ValidUnifiedAddressOrchard)));
+	}
+
+	[Test]
+	public void Create_RejectsPqWithP2SH()
+	{
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(
+			ZcashAddress.Decode(ValidTransparentP2SHAddress),
+			new TransparentPqAddress(CreateSpecReceiver())));
+	}
+
+	[Test]
+	public void Create_RejectsDuplicatePq()
+	{
+		TransparentPqAddress first = new(CreateSpecReceiver());
+		byte[] otherCommitment = SpecExampleCommitment.ToArray();
+		otherCommitment[0] ^= 0xFF;
+		TransparentPqAddress second = new(new TransparentPqReceiver(TransparentPqReceiver.BonsaiScheme, otherCommitment));
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(first, second));
+	}
+
+	[Test]
+	public void Create_RejectsMixedNetworks()
+	{
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(
+			new TransparentPqAddress(CreateSpecReceiver(), ZcashNetwork.MainNet),
+			ZcashAddress.Decode(ValidUnifiedAddressOrchardTestNet)));
+	}
+
+	[Test]
+	public void Zip321_RoundTrip_RejectsMemo()
+	{
+		TransparentPqAddress address = new(CreateSpecReceiver());
+		var request = new Zip321PaymentRequestUris.PaymentRequest(new Zip321PaymentRequestUris.PaymentRequestDetails(address)
+		{
+			Amount = 1.25m,
+		});
+
+		Assert.True(Zip321PaymentRequestUris.PaymentRequest.TryParse(request.ToString(), out Zip321PaymentRequestUris.PaymentRequest? parsed, out _, out _));
+		Assert.Equal(address.Address, parsed!.Payments[0].Address.Address);
+
+		var withMemo = new Zip321PaymentRequestUris.PaymentRequest(new Zip321PaymentRequestUris.PaymentRequestDetails(address)
+		{
+			Amount = 1.25m,
+			Memo = Memo.FromMessage("not allowed"),
+		});
+		Assert.False(Zip321PaymentRequestUris.PaymentRequest.TryParse(withMemo.ToString(), out _, out _, out _));
+	}
+
+	[Test]
+	public void IsMatch_PqReceivers()
+	{
+		TransparentPqAddress left = new(CreateSpecReceiver());
+		TransparentPqAddress same = new(CreateSpecReceiver());
+		byte[] otherCommitment = SpecExampleCommitment.ToArray();
+		otherCommitment[0] ^= 0xFF;
+		TransparentPqAddress different = new(new TransparentPqReceiver(TransparentPqReceiver.BonsaiScheme, otherCommitment));
+
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, left.IsMatch(same));
+		Assert.Equal(ZcashAddress.Match.MismatchingReceiversFound, left.IsMatch(different));
+	}
+
+	[Test]
+	[Arguments("zu1sd4uc7zaht52j2ts38pa4x7yyrpftnnv27ay38wsnelzktxk76y2zdv0f624vkfl7s8km5p8wka9q6vtm5h82clq")]
+	[Arguments("zu18m3zhwfnqppkqvh85qss9jfgmvyhp67wtx3p4hdp8fp0nrfrczu4eqf5avgvfg9m6gk6y4rdv5xa7u5665mljm3f7c89jy7hknrlvauwvy6nyc8z6kdm326d60sgmwlm7cnf6j7dsgcepd9z6gd833uhr5vlrka2")]
+	[Arguments("tu1xa5j2egwz7fp7sndjj9tsxuw76wmql4tnmd8apput2pr5g3vr4gp6rj4hjvn6wkqm4hl934z3lfrwj888rnuev")]
+	[Arguments("tu1fsxvncrd6h9qtgh4cymj8j8h5j88g8s5w239avxa50wfr2pxrlkxw0mm4z52a76yz2rzztss2ra9w2exaxasxgrrt2tl6d3f9jkgycpc0qyz40fdnzqt694csrp")]
+	[Arguments("tu1yg00xufwl6a7cvprarflmg4tqgr8ft74zprna02dwf72lshkydw8ggdnx3w9fdh7av58l8kuk008qee9fr5c2k23zey7nltttxvmheqafgd4uts5xfldnus7d98s2dcmd6uftake2ntefeuwnlt5vt29gy83f35v")]
+	[Arguments("u1n7vetea73wqnx6lru8fke0plu23lzaxm7nmdkg7pcgn5rmqmwh7sng4sdzu4nvqe2ul0s4n9nhsgetr8p5xpamnn")]
+	[Arguments("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4")]
+	public void Decode_RejectsInvalidPqOrRevision2Encodings(string address)
+	{
+		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision0OrchardAndPq()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1k0wfghf7mljqsc78p9tmgwz7agqpnp75v3ta3fzm4f5n8m4rf2ptph9nay75t86xhu7nvkvql8vna3wgc6a72usr5f5gt6q9qffx23jq7980va2y9kz72y04z8yjy5epzpdxp5h6w72wqq0d3lrnl9uatgp9kz2r"));
+		Assert.Equal(0, ua.Revision);
+		Assert.True(ua.HasShieldedReceiver);
+		Assert.IsAssignableFrom<OrchardAddress>(ua.Receivers[0]);
+		Assert.IsAssignableFrom<TransparentPqAddress>(ua.Receivers[1]);
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision1OrchardAndPq()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("ur1yk0cps7erg4xzq7tlg60mslqcp2l2a4m9sp6sh5u6hgdem7rkr04esuttgczfdqq9x78actsqcgq8kvj806xy3wt755d8mrfyd6wj96ett9w4pp2a3z5a6d0ctknwz4u9t3yk3v40cmfvze5jg99ulpnjst49jf3"));
+		Assert.Equal(1, ua.Revision);
+		Assert.NotNull(ua.GetPoolReceiver<OrchardReceiver>());
+		Assert.NotNull(ua.GetPoolReceiver<TransparentPqReceiver>());
+	}
+
+	[Test]
+	public void Decode_Revision2ZuOrchardOnly()
+	{
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj"));
+		Assert.Equal(2, orchard.Revision);
+		Assert.Equal(ZcashAddress.Decode(ValidUnifiedAddressOrchard).GetPoolReceiver<OrchardReceiver>(), orchard.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
+	public void Decode_Revision2TuP2pkhOnly()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1zeqea5v2nk0ztj8689q8ma5ewv6gm983tv3kaee92e2eadlh8k2y7v5fd8puc5az2rm"));
+		Assert.Equal(2, ua.Revision);
+		Assert.False(ua.HasShieldedReceiver);
+		Assert.Equal(ZcashAddress.Decode(ValidTransparentP2PKHAddress).GetPoolReceiver<TransparentP2PKHReceiver>(), ua.GetPoolReceiver<TransparentP2PKHReceiver>());
+	}
+
+	[Test]
+	public void WithMetadata_PreservesPqReceiver()
+	{
+		TransparentPqAddress address = new(CreateSpecReceiver());
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = address.WithMetadata(metadata);
+
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(2, updated.Revision);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(address.GetPoolReceiver<TransparentPqReceiver>(), updated.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(updated.Address)).Metadata);
+	}
+
+	private static TransparentPqReceiver CreateSpecReceiver() => new(TransparentPqReceiver.BonsaiScheme, SpecExampleCommitment);
+}

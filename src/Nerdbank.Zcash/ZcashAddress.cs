@@ -220,6 +220,7 @@ public abstract class ZcashAddress : IEquatable<ZcashAddress>, IUnifiedEncodingE
 		// This must be manually maintained as new receiver types are added.
 		TestReceiver<TransparentP2PKHReceiver>();
 		TestReceiver<TransparentP2SHReceiver>();
+		TestReceiver<TransparentPqReceiver>();
 		TestReceiver<TexReceiver>();
 		TestReceiver<SproutReceiver>();
 		TestReceiver<SaplingReceiver>();
@@ -269,6 +270,7 @@ public abstract class ZcashAddress : IEquatable<ZcashAddress>, IUnifiedEncodingE
 	/// <item><see cref="SaplingReceiver"/></item>
 	/// <item><see cref="TransparentP2PKHReceiver"/></item>
 	/// <item><see cref="TransparentP2SHReceiver"/></item>
+	/// <item><see cref="TransparentPqReceiver"/></item>
 	/// </list>
 	/// </typeparam>
 	/// <returns>The encoded receiver, or <see langword="null" /> if no receiver of the specified type is embedded in this address.</returns>
