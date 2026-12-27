@@ -297,6 +297,37 @@ public class TransparentPqAddressTests : TestBase
 	}
 
 	[Test]
+	public void WithMetadata_PromotesRevision0PqUnknownReceiverWhenClearingOptionalMetadata()
+	{
+		UnifiedAddress orchardAndPq = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1k0wfghf7mljqsc78p9tmgwz7agqpnp75v3ta3fzm4f5n8m4rf2ptph9nay75t86xhu7nvkvql8vna3wgc6a72usr5f5gt6q9qffx23jq7980va2y9kz72y04z8yjy5epzpdxp5h6w72wqq0d3lrnl9uatgp9kz2r"));
+		ZcashAddress orchard = orchardAndPq.Receivers[0];
+		ZcashAddress pq = orchardAndPq.Receivers[1];
+		string address = UnifiedEncoding.EncodeItems(
+			"u",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(pq.UnifiedTypeCode, GetReceiverBytes(pq)),
+				(0x05, new byte[32]),
+				(0xc0, new byte[] { 0x01 }),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(0, decoded.Revision);
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.True(decoded.HasUnrecognizedReceiver);
+
+		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
+		Assert.Equal(2, cleared.Revision);
+		Assert.StartsWith("tu1", cleared.Address);
+		Assert.False(cleared.HasIgnoredMetadata);
+		Assert.True(cleared.HasUnrecognizedReceiver);
+		Assert.Equal(orchardAndPq.GetPoolReceiver<OrchardReceiver>(), cleared.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(CreateSpecReceiver(), cleared.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(cleared));
+	}
+
+	[Test]
 	public void Decode_AcceptsRevision0OrchardAndPq()
 	{
 		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1k0wfghf7mljqsc78p9tmgwz7agqpnp75v3ta3fzm4f5n8m4rf2ptph9nay75t86xhu7nvkvql8vna3wgc6a72usr5f5gt6q9qffx23jq7980va2y9kz72y04z8yjy5epzpdxp5h6w72wqq0d3lrnl9uatgp9kz2r"));
@@ -400,4 +431,11 @@ public class TransparentPqAddressTests : TestBase
 	}
 
 	private static TransparentPqReceiver CreateSpecReceiver() => new(TransparentPqReceiver.BonsaiScheme, SpecExampleCommitment);
+
+	private static byte[] GetReceiverBytes(ZcashAddress address)
+	{
+		byte[] bytes = new byte[address.ReceiverEncodingLength];
+		address.GetReceiverEncoding(bytes);
+		return bytes;
+	}
 }

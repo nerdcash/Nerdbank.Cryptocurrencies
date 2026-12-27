@@ -151,6 +151,15 @@ internal static class UnifiedEncoding
 			return false;
 		}
 
+		// The unified encoding stores the HRP in a 16-byte padding field, so a longer tag cannot be valid.
+		// Reject it before allocating the tag buffer from the last Bech32 separator.
+		if (length.Value.Tag > PaddingLength)
+		{
+			errorCode = DecodeError.UnrecognizedHRP;
+			errorMessage = Strings.UnrecognizedAddress;
+			return false;
+		}
+
 		Span<char> humanReadablePartChars = stackalloc char[length.Value.Tag];
 		Memory<byte> data = new byte[length.Value.Data];
 		if (!Bech32.Bech32m.TryDecode(encoding, humanReadablePartChars, data.Span, out errorCode, out errorMessage, out _))

@@ -170,6 +170,31 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void Create_ClearsIgnoredOptionalMetadataOnCompoundAddress()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		ZcashAddress sapling = ZcashAddress.Decode(ValidUnifiedAddressSapling);
+		string address = UnifiedEncoding.EncodeItems(
+			"u",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(sapling.UnifiedTypeCode, GetReceiverBytes(sapling)),
+				(0xc0, new byte[] { 0x01 }),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Receivers.Count);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.NotEqual(address, created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(decoded.GetPoolReceiver<SaplingReceiver>(), created.GetPoolReceiver<SaplingReceiver>());
+	}
+
+	[Test]
 	public void WithMetadata_PreservesUnrecognizedReceiver()
 	{
 		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));
@@ -514,5 +539,12 @@ public class UnifiedAddressTests : TestBase
 			TransparentP2PKHReceiver expectedTransparentReceiver = account.IncomingViewing.Transparent!.GetReceivingKey(checked((uint)expectedIndex.ToBigInteger())).DefaultAddress.GetPoolReceiver<TransparentP2PKHReceiver>()!.Value;
 			Assert.Equal(expectedTransparentReceiver, actualTransparentReceiver);
 		}
+	}
+
+	private static byte[] GetReceiverBytes(ZcashAddress address)
+	{
+		byte[] bytes = new byte[address.ReceiverEncodingLength];
+		address.GetReceiverEncoding(bytes);
+		return bytes;
 	}
 }

@@ -198,10 +198,19 @@ public abstract class UnifiedAddress : ZcashAddress
 		Requires.Argument(receivers.Count > 0, nameof(receivers), "Cannot create a unified address with no receivers.");
 		Requires.NotNull(metadata);
 
-		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision && !existingUnifiedAddress.HasIgnoredMetadata)
+		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision)
 		{
-			// If the only receiver is a UA that already satisfies the requested revision, just return it.
-			return existingUnifiedAddress;
+			if (!existingUnifiedAddress.HasIgnoredMetadata)
+			{
+				// If the only receiver is a UA that already satisfies the requested revision, just return it.
+				return existingUnifiedAddress;
+			}
+
+			if (!IsRawReceiverAddress(existingUnifiedAddress))
+			{
+				// A compound address cannot be re-encoded as a raw receiver. Clear ignored metadata through WithMetadata.
+				return existingUnifiedAddress.WithMetadata(metadata);
+			}
 		}
 
 		bool hasShieldedAddress = false;
@@ -567,9 +576,11 @@ public abstract class UnifiedAddress : ZcashAddress
 		}
 
 		// ZIP-316 Revision 1 is withdrawn, and Revision 0 cannot carry MUST-understand metadata.
+		// ZIP-273 producers that include a PQ receiver must emit Revision 2.
 		// Re-encoding must promote those inputs while preserving every raw receiver item.
 		int revision = address.Revision;
-		if (revision < 2 && (revision == 1 || metadata.HasMustUnderstandMetadata))
+		bool hasPqReceiver = items.Exists(item => item.TypeCode == UnifiedTypeCodes.TransparentPqP2SH);
+		if (revision < 2 && (revision == 1 || metadata.HasMustUnderstandMetadata || hasPqReceiver))
 		{
 			revision = 2;
 		}
@@ -608,6 +619,24 @@ public abstract class UnifiedAddress : ZcashAddress
 	{
 		return typeCode >= UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value
 			&& typeCode <= UnifiedTypeCodes.MustUnderstandTypeCodeEnd;
+	}
+
+	/// <summary>
+	/// Returns whether <paramref name="address"/> can be encoded as a single raw Unified Address receiver.
+	/// </summary>
+	/// <param name="address">The address to inspect.</param>
+	/// <returns><see langword="true"/> if the address exposes a raw receiver typecode; otherwise <see langword="false"/>.</returns>
+	private static bool IsRawReceiverAddress(UnifiedAddress address)
+	{
+		try
+		{
+			_ = address.UnifiedTypeCode;
+			return true;
+		}
+		catch (NotSupportedException)
+		{
+			return false;
+		}
 	}
 
 	private static bool TryValidateReceiverLength(int actualLength, int expectedLength, [NotNullWhen(false)] out DecodeError? errorCode, [NotNullWhen(false)] out string? errorMessage)
