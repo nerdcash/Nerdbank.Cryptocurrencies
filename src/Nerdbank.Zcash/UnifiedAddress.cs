@@ -424,8 +424,9 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				default:
-					// Optional metadata (0xC0-0xDF) is ignored. Unknown typecodes below that range are receivers.
-					if (element.UnifiedTypeCode < UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value)
+					// ZIP-316 reserves 0xC0-0xFC for metadata. Any other unrecognized typecode is a receiver.
+					if (element.UnifiedTypeCode < UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value
+						|| element.UnifiedTypeCode >= UnifiedTypeCodes.MetadataTypeCodeRange.End.Value)
 					{
 						hasUnrecognizedReceiver = true;
 					}

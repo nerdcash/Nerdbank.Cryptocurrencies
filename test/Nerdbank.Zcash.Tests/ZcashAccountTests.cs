@@ -266,6 +266,10 @@ public class ZcashAccountTests : TestBase
 		ZcashAddress withOptionalMetadata = ZcashAddress.Decode("tutest1tww0ydypt7alvkhl57t7r0xvvk6fhexf4c99wq6jx03muy6kszuxymmm8pmd4dyaz5tgrgralnm3c0a6r00vs6lm5pzmglq2xnws29ggvlv8m");
 		Assert.Equal(orchardOnly.GetPoolReceiver<OrchardReceiver>(), withOptionalMetadata.GetPoolReceiver<OrchardReceiver>());
 		Assert.True(this.DefaultAccount.AddressSendsToThisAccount(withOptionalMetadata));
+
+		ZcashAddress withHighUnknownReceiver = ZcashAddress.Decode("tutest1tjtfl53uztnxswv0tg3mmdevw604w0vqqpmqjtuu5078c8z6mjtz5k5yarhm4c3gzx7ffe0h5zvslnn9m6f4plkmetw6v3ejzfmcehn8cxvq2eq76p");
+		Assert.Equal(orchardOnly.GetPoolReceiver<OrchardReceiver>(), withHighUnknownReceiver.GetPoolReceiver<OrchardReceiver>());
+		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(withHighUnknownReceiver));
 	}
 
 	[Test]
