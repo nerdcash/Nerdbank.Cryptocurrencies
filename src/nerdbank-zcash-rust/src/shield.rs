@@ -61,18 +61,28 @@ pub async fn shield_funds<P: AsRef<Path>>(
     // still require confirmations under `ConfirmationsPolicy::MIN`. Shielding
     // with that policy may spend unconfirmed outputs, so thresholds use the
     // outputs that `propose_shielding` itself will consider.
+    let requested_receiver = address.map(TransparentReceiver::from);
     let mut shielding_balances = Vec::new();
-    let mut pq_shieldable = false;
+    let mut available = Zatoshis::ZERO;
     for (receiver, (origin, _)) in &account_receivers {
+        if requested_receiver.is_some_and(|requested| requested != *receiver) {
+            continue;
+        }
+
         let value =
             shielding_spendable_value(&db.data, receiver, target_height, confirmations_policy)?;
+        if (requested_receiver.is_some() || receiver.is_legacy()) && value > available {
+            available = value;
+        }
         if value < shielding_threshold {
             continue;
         }
         if receiver.is_legacy() {
             shielding_balances.push((*receiver, origin.clone()));
         } else {
-            pq_shieldable = true;
+            return Err(Error::InvalidArgument(
+                "Shielding post-quantum transparent funds is not supported.".to_string(),
+            ));
         }
     }
 
@@ -85,16 +95,13 @@ pub async fn shield_funds<P: AsRef<Path>>(
     //
     // Finally, if there are only ephemeral addresses, select value for exactly one of those
     // addresses.
-    let from_addrs: Vec<TransparentReceiver> = match address {
-        Some(addr) => {
-            let receiver = TransparentReceiver::from(addr);
-            shielding_balances
-                .iter()
-                .find(|(candidate, _)| *candidate == receiver)
-                .map(|(candidate, _)| *candidate)
-                .into_iter()
-                .collect()
-        }
+    let from_addrs: Vec<TransparentReceiver> = match requested_receiver {
+        Some(receiver) => shielding_balances
+            .iter()
+            .find(|(candidate, _)| *candidate == receiver)
+            .map(|(candidate, _)| *candidate)
+            .into_iter()
+            .collect(),
         None => {
             let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) =
                 shielding_balances.into_iter().partition(|(_, origin)| {
@@ -121,15 +128,9 @@ pub async fn shield_funds<P: AsRef<Path>>(
     let mut result = Vec::new();
 
     if from_addrs.is_empty() {
-        if pq_shieldable && address.is_none() {
-            return Err(Error::InvalidArgument(
-                "Shielding post-quantum transparent funds is not supported.".to_string(),
-            ));
-        }
-        // There are no transparent funds to shield; don't create a proposal.
         return Err(Error::InsufficientFunds {
             required: shielding_threshold,
-            available: Zatoshis::ZERO,
+            available,
         });
     };
 
