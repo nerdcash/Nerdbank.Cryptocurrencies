@@ -254,6 +254,18 @@ public class ZcashAccountTests : TestBase
 		ZcashAddress withUnknownReceiver = ZcashAddress.Decode("tutest1pufnqkpncg5d64r9rdncfdmex8sgz3d9yt0dzsj6qsupjrxk3kjs2682u9a85m944fvkg4kv5lmqv2je7jqfz7yuaqnwennxxvj0jn3d0v89dqlt");
 		Assert.Equal(orchardOnly.GetPoolReceiver<OrchardReceiver>(), withUnknownReceiver.GetPoolReceiver<OrchardReceiver>());
 		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(withUnknownReceiver));
+
+		ZcashAddress revision0OrchardOnly = ZcashAddress.Decode("utest18348xsj6f7k5npt8gp65g505vzfvqcaydm7xme686g32vjshtqy7kzu5rfxvhy5nh7pn3fl9f6544vfzjrfsy63gg4ketver65gt6wxv");
+		Assert.True(this.DefaultAccount.AddressSendsToThisAccount(revision0OrchardOnly));
+
+		ZcashAddress revision0WithUnknownReceiver = ZcashAddress.Decode("utest1rdzp4cfk7nteeuuta5xe9p8thxcljtxmhknlvnqp2mhx2k5re2z9kdvmsszxfx49e9v56ycxwf8u40tvj3av8jyenjjekaz4vku2hcnp8mdqcjpgcs");
+		Assert.Equal(revision0OrchardOnly.GetPoolReceiver<OrchardReceiver>(), revision0WithUnknownReceiver.GetPoolReceiver<OrchardReceiver>());
+		Assert.IsNotType<OrchardAddress>(revision0WithUnknownReceiver);
+		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(revision0WithUnknownReceiver));
+
+		ZcashAddress withOptionalMetadata = ZcashAddress.Decode("tutest1tww0ydypt7alvkhl57t7r0xvvk6fhexf4c99wq6jx03muy6kszuxymmm8pmd4dyaz5tgrgralnm3c0a6r00vs6lm5pzmglq2xnws29ggvlv8m");
+		Assert.Equal(orchardOnly.GetPoolReceiver<OrchardReceiver>(), withOptionalMetadata.GetPoolReceiver<OrchardReceiver>());
+		Assert.True(this.DefaultAccount.AddressSendsToThisAccount(withOptionalMetadata));
 	}
 
 	[Test]

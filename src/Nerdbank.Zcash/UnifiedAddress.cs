@@ -424,7 +424,8 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				default:
-					if (element.UnifiedTypeCode < UnifiedTypeCodes.MustUnderstandTypeCodeStart)
+					// Optional metadata (0xC0-0xDF) is ignored. Unknown typecodes below that range are receivers.
+					if (element.UnifiedTypeCode < UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value)
 					{
 						hasUnrecognizedReceiver = true;
 					}
@@ -476,11 +477,11 @@ public abstract class UnifiedAddress : ZcashAddress
 		// If we parsed exactly one Orchard receiver from a Revision 0 address, just return it as its own address.
 		errorCode = null;
 		errorMessage = null;
-		if (receiverAddresses.Count == 1 && receiverAddresses[0] is OrchardAddress orchardAddr && orchardAddr.Metadata == metadata && revision == 0)
+		if (receiverAddresses.Count == 1 && !hasUnrecognizedReceiver && receiverAddresses[0] is OrchardAddress orchardAddr && orchardAddr.Metadata == metadata && revision == 0)
 		{
 			result = orchardAddr.WithMetadata(metadata);
 		}
-		else if (receiverAddresses.Count == 1 && receiverAddresses[0] is TransparentPqAddress pqAddr && revision == 2)
+		else if (receiverAddresses.Count == 1 && !hasUnrecognizedReceiver && receiverAddresses[0] is TransparentPqAddress pqAddr && revision == 2)
 		{
 			result = metadata == UnifiedEncodingMetadata.Default
 				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)

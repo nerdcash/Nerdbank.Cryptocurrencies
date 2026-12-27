@@ -239,6 +239,17 @@ public class TransparentPqAddressTests : TestBase
 	}
 
 	[Test]
+	public void Decode_PqWithUnknownReceiver_DoesNotSpecialize()
+	{
+		ZcashAddress decoded = ZcashAddress.Decode("tu1k45kuck9dgmjg2unen2u2jk7v545u4nh8q7wmrhjygx7gntpn3ef3shq07sewa55q4fagqs7enn0jj4rhc3d0vc7jv5s2kyx8m");
+		Assert.IsNotType<TransparentPqAddress>(decoded);
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(decoded);
+		Assert.Equal(2, ua.Revision);
+		Assert.Equal(CreateSpecReceiver(), ua.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.StartsWith("tu1", ua.Address);
+	}
+
+	[Test]
 	public void Decode_AcceptsRevision2TuOrchardOnly()
 	{
 		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4"));
