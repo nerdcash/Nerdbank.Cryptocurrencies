@@ -88,7 +88,7 @@ internal static class UnifiedEncoding
 		try
 		{
 			unifiedBytesSharedArray = ArrayPool<byte>.Shared.Rent(totalLength);
-			Span<byte> unifiedBytes = unifiedBytesSharedArray[..totalLength];
+			Span<byte> unifiedBytes = unifiedBytesSharedArray.AsSpan(0, totalLength);
 			int bytesWritten = 0;
 			foreach (KeyValuePair<uint, ReadOnlyMemory<byte>> item in encodingByTypeCode)
 			{
