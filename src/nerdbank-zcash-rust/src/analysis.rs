@@ -3,8 +3,10 @@ use zcash_client_sqlite::AccountUuid;
 
 use zcash_client_backend::data_api::{AccountBalance, WalletRead, wallet::ConfirmationsPolicy};
 use zcash_primitives::transaction::builder::default_tx_expiry_delta;
-use zcash_primitives::transaction::fees::zip317::{FeeRule, MINIMUM_FEE};
-use zcash_protocol::consensus::{BranchId, Network, Parameters as _, UPGRADES_IN_ORDER};
+use zcash_primitives::transaction::fees::zip317::{self, FeeRule};
+use zcash_protocol::consensus::{
+    BlockHeight, BranchId, Network, Parameters as _, UPGRADES_IN_ORDER,
+};
 
 use crate::{
     backing_store::Db,
@@ -125,8 +127,16 @@ pub fn get_user_balances(
     account_uuid: &AccountUuid,
     confirmations_policy: ConfirmationsPolicy,
 ) -> Result<UserBalances, Error> {
-    let marginal_fee: u64 = FeeRule::standard().marginal_fee().into();
-    let db = Db::load(&config.data_file, config.network.into())?;
+    let network: Network = config.network.into();
+    let db = Db::load(&config.data_file, network)?;
+    let fee_height = {
+        let conn = Connection::open(config.data_file.clone())?;
+        BlockHeight::from_u32(query_target_height(&conn)?)
+    };
+    let marginal_fee: u64 = FeeRule::standard()
+        .marginal_fee(&network, fee_height)
+        .into();
+    let minimum_fee: u64 = zip317::minimum_fee(&network, fee_height).into();
     let mut balances = UserBalances::default();
     // View-only shielded notes are reported from `viewed_value`. The legacy note query
     // classifies those same notes as spendable or immature and adds a spending fee, which
@@ -208,8 +218,8 @@ pub fn get_user_balances(
         if balances.minimum_fees > 0 {
             balances.minimum_fees += marginal_fee; // The receiving note.
 
-            if balances.minimum_fees < MINIMUM_FEE.into() {
-                balances.minimum_fees = MINIMUM_FEE.into();
+            if balances.minimum_fees < minimum_fee {
+                balances.minimum_fees = minimum_fee;
             }
         }
 

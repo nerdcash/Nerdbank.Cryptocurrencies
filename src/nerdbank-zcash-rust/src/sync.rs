@@ -503,44 +503,52 @@ async fn sync_scoped<P: AsRef<Path>>(
                         // Ephemeral-address checks leave `block_range_end` unset, meaning "through
                         // the tip". The lightwalletd wire range requires both ends (zinder returns
                         // `range.end is required` when `end` is absent) and rejects height 0.
-                        if let Some(range) = taddress_txid_block_range(
-                            tia.block_range_start(),
-                            tia.block_range_end(),
-                            BlockHeight::from(status.tip_height),
-                        ) {
-                            let _timer = state.timing.start(Phase::TransparentTxids);
-                            let address = tia.address().encode(&state.network);
-                            let request = service::TransparentAddressBlockFilter {
-                                address: address.clone(),
-                                range: Some(range),
-                            };
+                        if let Some(legacy) = tia.address().legacy() {
+                            if let Some(range) = taddress_txid_block_range(
+                                tia.block_range_start(),
+                                tia.block_range_end(),
+                                BlockHeight::from(status.tip_height),
+                            ) {
+                                let _timer = state.timing.start(Phase::TransparentTxids);
+                                let address = legacy.encode(&state.network);
+                                let request = service::TransparentAddressBlockFilter {
+                                    address: address.clone(),
+                                    range: Some(range),
+                                };
 
-                            let mut stream = client.get_taddress_txids(request).await?.into_inner();
-                            while let Some(raw_tx) = stream.next().await {
-                                let (tx, mined_height) = parse_raw_transaction(
-                                    &state.network,
-                                    status.tip_height.into(),
-                                    raw_tx?,
-                                )?;
+                                let mut stream =
+                                    client.get_taddress_txids(request).await?.into_inner();
+                                while let Some(raw_tx) = stream.next().await {
+                                    let (tx, mined_height) = parse_raw_transaction(
+                                        &state.network,
+                                        status.tip_height.into(),
+                                        raw_tx?,
+                                    )?;
+                                    info!(
+                                        "Found tx {:?} for address {} with mined height {:?}",
+                                        tx.txid(),
+                                        address,
+                                        mined_height
+                                    );
+                                    decrypt_and_store_transaction(
+                                        &state.network,
+                                        &mut db.data,
+                                        &tx,
+                                        mined_height,
+                                    )?
+                                }
+                            } else {
                                 info!(
-                                    "Found tx {:?} for address {} with mined height {:?}",
-                                    tx.txid(),
-                                    address,
-                                    mined_height
+                                    "Skipping transparent address query; start {} end {:?} tip {} contains no indexable block",
+                                    tia.block_range_start(),
+                                    tia.block_range_end(),
+                                    status.tip_height
                                 );
-                                decrypt_and_store_transaction(
-                                    &state.network,
-                                    &mut db.data,
-                                    &tx,
-                                    mined_height,
-                                )?
                             }
                         } else {
                             info!(
-                                "Skipping transparent address query; start {} end {:?} tip {} contains no indexable block",
-                                tia.block_range_start(),
-                                tia.block_range_end(),
-                                status.tip_height
+                                "Skipping post-quantum receiver query for {}",
+                                tia.lookup_address(&state.network)
                             );
                         }
                     }
@@ -692,7 +700,7 @@ fn fill_in_taddrs_to_gap_limit(
                 None => {
                     let ua =
                         db.put_address_with_diversifier_index(account.to_owned(), index.into())?;
-                    if let Some(taddr) = ua.transparent() {
+                    if let Some(taddr) = ua.transparent().and_then(|receiver| receiver.legacy()) {
                         let sync_info = TransparentAddressSyncInfo {
                             account_id: *account,
                             index,
@@ -754,8 +762,11 @@ fn calculate_transaction_fee(
         transaction
             .transparent_bundle()
             .map_or(Ok(ZatBalance::zero()), |b| {
-                b.value_balance(|outpoint| get_prevout_value(outpoint, conn))?
-                    .ok_or(Error::OutPointMissing)
+                zcash_primitives::transaction::components::transparent::value_balance(
+                    b,
+                    |outpoint| get_prevout_value(outpoint, conn),
+                )?
+                .ok_or(Error::OutPointMissing)
             })?;
     let sprout_value_balance = transaction.sprout_bundle().map_or(ZatBalance::zero(), |b| {
         b.value_balance().unwrap_or(ZatBalance::zero())
@@ -1062,7 +1073,7 @@ fn store_transparent_transactions(
 
         // Record receives.
         if let Some(t) = tx.transparent_bundle() {
-            for (txout_index, txout) in t.vout.iter().enumerate() {
+            for (txout_index, txout) in t.vout().iter().enumerate() {
                 let outpoint = OutPoint::new(tx.txid().as_ref().to_owned(), txout_index as u32);
                 if let Some(output) = WalletTransparentOutput::from_parts(
                     outpoint,

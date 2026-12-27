@@ -300,7 +300,8 @@ fn find_receiver_info(
                 });
             }
 
-            if let Some(transparent_addr) = ua.transparent() {
+            if let Some(transparent_addr) = ua.transparent().and_then(|receiver| receiver.legacy())
+            {
                 // For transparent, we need to find the account by checking if the address
                 // can be derived from any account's transparent key
                 if let Some((account_uuid, addr_str)) =
@@ -1048,9 +1049,11 @@ mod tests {
             data_file: fixture.db.path.to_str().unwrap().to_owned(),
             network: Network::TestNetwork.into(),
         };
-        let fee: u64 = zcash_primitives::transaction::fees::zip317::FeeRule::standard()
-            .marginal_fee()
-            .into();
+        let fee: u64 = zcash_primitives::transaction::fees::zip317::marginal_fee(
+            &Network::TestNetwork,
+            zcash_protocol::consensus::BlockHeight::from_u32(1),
+        )
+        .into();
         let balances = crate::analysis::get_user_balances(
             &config,
             &fixture.account_uuid,

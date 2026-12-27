@@ -326,6 +326,7 @@ fn priority_code(priority: ScanPriority) -> i64 {
         ScanPriority::OpenAdjacent => 30,
         ScanPriority::FoundNote => 40,
         ScanPriority::ChainTip => 50,
+        ScanPriority::Anchor => 55,
         ScanPriority::Verify => 60,
     }
 }
@@ -338,6 +339,7 @@ fn parse_priority_code(code: i64) -> Option<ScanPriority> {
         30 => Some(ScanPriority::OpenAdjacent),
         40 => Some(ScanPriority::FoundNote),
         50 => Some(ScanPriority::ChainTip),
+        55 => Some(ScanPriority::Anchor),
         60 => Some(ScanPriority::Verify),
         _ => None,
     }

@@ -15,14 +15,15 @@ use rusqlite::{Connection, named_params};
 use zcash_client_backend::data_api::{CoinbaseFilter, TransparentKeyOrigin, WalletRead};
 use zcash_client_backend::{
     data_api::wallet::{self, create_proposed_transactions, propose_shielding},
-    keys::UnifiedSpendingKey,
+    keys::{UnifiedSpendingKey, transparent::TransparentKeyScope},
+    proposal::MaxTransactionSize,
     wallet::OvkPolicy,
 };
 use zcash_client_sqlite::{AccountUuid, util::SystemClock};
+use zcash_keys::address::TransparentReceiver;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::{consensus::Network, value::Zatoshis};
 use zcash_transparent::address::TransparentAddress;
-use zcash_transparent::keys::TransparentKeyScope;
 
 #[allow(clippy::too_many_arguments)]
 pub async fn shield_funds<P: AsRef<Path>>(
@@ -63,18 +64,23 @@ pub async fn shield_funds<P: AsRef<Path>>(
     //
     // Finally, if there are only ephemeral addresses, select value for exactly one of those
     // addresses.
-    let from_addrs: Vec<TransparentAddress> = match address {
-        Some(addr) => account_receivers
-            .get(&addr)
-            .and_then(|(_, balance)| {
-                (balance.spendable_value() >= shielding_threshold).then_some(addr)
-            })
-            .into_iter()
-            .collect(),
+    let from_addrs: Vec<TransparentReceiver> = match address {
+        Some(addr) => {
+            let receiver = TransparentReceiver::from(addr);
+            account_receivers
+                .get(&receiver)
+                .and_then(|(_, balance)| {
+                    (balance.spendable_value() >= shielding_threshold).then_some(receiver)
+                })
+                .into_iter()
+                .collect()
+        }
         None => {
             let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
                 .into_iter()
-                .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
+                .filter(|(receiver, (_, balance))| {
+                    receiver.is_legacy() && balance.spendable_value() >= shielding_threshold
+                })
                 .partition(|(_, (origin, _))| {
                     matches!(
                         origin,
@@ -115,6 +121,7 @@ pub async fn shield_funds<P: AsRef<Path>>(
         account_uuid,
         confirmations_policy,
         CoinbaseFilter::default(),
+        MaxTransactionSize::default(),
         None,
     )?;
 

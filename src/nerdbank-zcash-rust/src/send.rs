@@ -11,7 +11,7 @@ use zcash_client_backend::{
     },
     fees::StandardFeeRule,
     keys::UnifiedSpendingKey,
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
     proto::service,
     wallet::OvkPolicy,
     zip321::{Payment, TransactionRequest},
@@ -78,6 +78,7 @@ pub(crate) fn create_send_proposal(
         request,
         ConfirmationsPolicy::default(),
         &wallet::input_selection::SpendPolicy::default(),
+        MaxTransactionSize::default(),
         None,
         None,
     )?)
