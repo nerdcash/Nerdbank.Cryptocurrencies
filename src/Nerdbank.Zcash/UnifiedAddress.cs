@@ -230,9 +230,15 @@ public abstract class UnifiedAddress : ZcashAddress
 			throw new ArgumentException(Strings.PqReceiverCombinationNotAllowed, nameof(receivers));
 		}
 
-		int revision = hasPqTransparentAddress
+		// ZIP-316 Revision 1 is withdrawn. Addresses that cannot be Revision 0
+		// (MUST-understand metadata, transparent-only, or PQ receivers) are encoded as Revision 2.
+		int revision = hasPqTransparentAddress || metadata.HasMustUnderstandMetadata || !hasShieldedAddress
 			? Math.Max(minimumRevision, 2)
-			: Math.Max(minimumRevision, metadata.HasMustUnderstandMetadata || !hasShieldedAddress ? 1 : 0);
+			: minimumRevision;
+		if (revision == 1)
+		{
+			revision = 2;
+		}
 
 		string humanReadablePart = (network, revision, hasPqTransparentAddress || hasLegacyTransparentAddress) switch
 		{

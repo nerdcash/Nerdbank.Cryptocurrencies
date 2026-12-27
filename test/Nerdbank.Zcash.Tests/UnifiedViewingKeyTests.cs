@@ -490,9 +490,11 @@ public class UnifiedViewingKeyTests : TestBase
 		Assert.Equal(ufvk.Revision, ufvk.IncomingViewingKey.Revision);
 		Assert.Equal(UnifiedEncodingMetadata.Default, ufvk.IncomingViewingKey.Metadata);
 
-		// Assert that deriving a UA from a rev. 1 IUVK produces a rev. 1 UA.
-		Assert.Equal(ufvk.IncomingViewingKey.Revision, ufvk.IncomingViewingKey.DefaultAddress.Revision);
-		Assert.StartsWith("ur1", ufvk.IncomingViewingKey.DefaultAddress.Address);
+		// Revision 1 is withdrawn, so a newly derived UA uses a Revision 2 prefix.
+		Assert.Equal(2, ufvk.IncomingViewingKey.DefaultAddress.Revision);
+		Assert.True(
+			ufvk.IncomingViewingKey.DefaultAddress.Address.StartsWith("zu1", StringComparison.Ordinal)
+			|| ufvk.IncomingViewingKey.DefaultAddress.Address.StartsWith("tu1", StringComparison.Ordinal));
 	}
 
 	[Test]

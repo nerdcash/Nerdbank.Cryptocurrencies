@@ -223,8 +223,8 @@ public class UnifiedAddressTests : TestBase
 	{
 		string expectedHRP = network switch
 		{
-			ZcashNetwork.MainNet => "ur",
-			ZcashNetwork.TestNet => "urtest",
+			ZcashNetwork.MainNet => "tu",
+			ZcashNetwork.TestNet => "tutest",
 			_ => throw new ArgumentOutOfRangeException(nameof(network)),
 		};
 
@@ -233,9 +233,9 @@ public class UnifiedAddressTests : TestBase
 		DiversifierIndex index = default;
 		Assert.True(UnifiedAddress.TryCreate(ref index, [account.IncomingViewing.Transparent!], out UnifiedAddress? address));
 		this.logger.WriteLine(address);
-		Assert.Equal(1, address.Revision);
+		Assert.Equal(2, address.Revision);
 		Assert.NotNull(address.GetPoolReceiver<TransparentP2PKHReceiver>());
-		Assert.StartsWith($"{expectedHRP}1", address.Address); // Revision 1+ is required for UAs with only a transparent receiver.
+		Assert.StartsWith($"{expectedHRP}1", address.Address); // Transparent-only UAs use the Revision 2 tu prefix.
 
 		Assert.True(ZcashAddress.TryDecode(address.Address, out _, out _, out ZcashAddress? address2));
 		Assert.Equal(address, address2);
@@ -319,6 +319,8 @@ public class UnifiedAddressTests : TestBase
 		UnifiedAddress ua = UnifiedAddress.Create([ZcashAddress.Decode(address)], metadata);
 		this.logger.WriteLine(ua);
 		Assert.Equal(metadata, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith(address == ValidTransparentP2PKHAddress ? "tu1" : "zu1", ua.Address);
 		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
@@ -337,6 +339,8 @@ public class UnifiedAddressTests : TestBase
 			.WithMetadata(metadata);
 
 		Assert.Equal(metadata, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith("zu1", ua.Address);
 		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
@@ -359,6 +363,8 @@ public class UnifiedAddressTests : TestBase
 			.WithMetadata(metadata2);
 
 		Assert.Equal(metadata2, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith("tu1", ua.Address);
 		Assert.Equal(metadata2, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
