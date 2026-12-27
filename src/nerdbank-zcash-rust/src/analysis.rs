@@ -146,14 +146,16 @@ pub fn get_user_balances(
     let view_only = !db.data.maintains_note_commitment_trees()?;
     let trusted_anchor = db
         .data
-        .get_target_and_anchor_heights(confirmations_policy.trusted())?;
+        .get_target_and_anchor_heights(confirmations_policy.trusted())?
+        .map(|(_, anchor)| anchor);
     let untrusted_anchor = db
         .data
-        .get_target_and_anchor_heights(confirmations_policy.untrusted())?;
-    if !view_only
-        && let Some((_, trusted_anchor)) = trusted_anchor
-        && let Some((_, untrusted_anchor)) = untrusted_anchor
-    {
+        .get_target_and_anchor_heights(confirmations_policy.untrusted())?
+        .map(|(_, anchor)| anchor);
+    // Confirmed rows stay visible while the wallet catches up. The upgraded backend
+    // returns no anchor until the policy-depth window is fully scanned, and those
+    // funds are not spendable yet, so they belong in the immature buckets.
+    if !view_only {
         let conn = Connection::open(config.data_file.clone())?;
         let sql = get_unspent_notes_sql(&expiry_delta_sql(&config.network.into()));
         let mut balances_query = conn.prepare(&sql)?;
@@ -176,9 +178,9 @@ pub fn get_user_balances(
             } else {
                 untrusted_anchor
             };
-            let is_mature = match block_height {
-                Some(height) => height <= relevant_anchor.into(),
-                None => false,
+            let is_mature = match (block_height, relevant_anchor) {
+                (Some(height), Some(anchor)) => height <= anchor.into(),
+                _ => false,
             };
             let is_spendable = is_mature && is_shielded;
 
@@ -456,6 +458,94 @@ mod tests {
         assert_eq!(balances.dust, 1_000);
         assert_eq!(balances.incoming, 4_000_500);
         assert_eq!(balances.incoming_dust, 500);
+    }
+
+    /// Confirmed transparent funds stay in the user-facing balance while a spending wallet
+    /// has no shielded anchor, which happens during catch-up on the upgraded backend.
+    #[test]
+    fn spending_balance_keeps_confirmed_funds_without_an_anchor() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{
+            Account as _, AccountBirthday, WalletRead, WalletWrite,
+        };
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            db.data
+                .get_target_and_anchor_heights(ConfirmationsPolicy::default().trusted())
+                .unwrap()
+                .is_none()
+        );
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (address_id, address): (i64, String) = conn
+            .query_row(
+                "SELECT id, address FROM addresses WHERE account_id = ?1 LIMIT 1",
+                [account_row],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO blocks (height, hash, time, sapling_tree, sapling_commitment_tree_size)
+             VALUES (10, zeroblob(32), 0, X'', 0)",
+            [],
+        )
+        .unwrap();
+        let tx_id: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, block, mined_height, min_observed_height)
+                 VALUES (?1, 10, 10, 10) RETURNING id_tx",
+                [vec![0x11; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transparent_received_outputs
+                (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+             VALUES (?1, 0, ?2, ?3, X'51', 25000000, ?4)",
+            (tx_id, account_row, &address, address_id),
+        )
+        .unwrap();
+        drop(conn);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.spendable, 0);
+        assert_eq!(balances.immature_income, 25_000_000);
+        assert_eq!(balances.incoming, 0);
     }
 
     /// An unmined spend that has expired does not keep the transparent output out of the balance.
