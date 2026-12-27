@@ -225,9 +225,22 @@ public class TransparentPqAddressTests : TestBase
 	[Arguments("tu1c05tnvjnexvmwu8pzltkas2myd536ap06n3cz8e2w060gl5ven3uqdnaylv6clwruc9e2pcm87hzjrs6qr49w3h75d7scwssw385qew8nu0zwm2s2t5wkyduhf98pq8vq2qkxmd450vuwmch9uep68jzgx2dxnm6ufs3at7k6svh5qa0jjxqd8zxt007ejyfm0uphkaqdwpqusaehrz8jpwtsjvzwm7etygp907u")]
 	[Arguments("tu1r8n8xsf53a8ax2dtess36kgkr353gpnzsh2xhdp0uy9ezgwuhpn4v465dp0vuzfl9qkuedyqlhcku2wkuv08sgd62hdnrlfms8j2wpscs08yvqwnhnqnnulgn8h2wa8t2a0jljkkhn8zdxu2gz6nnt6s0v6nav3d")]
 	[Arguments("tu1qy3p2mcvn63pxmsw8zgwlkxm6404mj05rzgq5n9lnttax6vwcjz22kw0fspw2jvmutx064myqkng3kz8xpcaa80e22uaxhe385uuayuvfz4s4xu953aew0lhxudaw3j0ps5t2l2rc8tnxyuqnngwsaf7efdqcq")]
+	[Arguments("tutest1zffy4yh4eezpp9p92f90fvqu6wur5ud4f4zp32xweayzrymm5dla69d83wvpxdz6umgdym05t6mx3tg8geunkl40my2u09lfscdc7xzzx8qzyl9s7wzrgqurpmfh6pq3tr0gc6uftct5ru")]
 	public void Decode_RejectsInvalidPqOrRevision2Encodings(string address)
 	{
 		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+	}
+
+	[Test]
+	[Arguments("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg")]
+	[Arguments("tutest14f77lkzgtckdg6z8uw0yc9l7zu20xevtxxusaagdky6agqx0t7kwjnpykyr569vh9l34f9ezqqyr7c2ql87gt3x02rqjm265qexfnym4mndmprlfcsjjjkwas3pgzutnvv9kllrdwmksjz6guk")]
+	[Arguments("tutest1l7y9gz0k6jxtgw0sdfcw4mjvwftpr40exqr0w744kxfgsnatpjkm7nxu2qlhuptkvz4mzsznrrl0gaf3hzqzqndx86gtele8gequr5jsfd8jyacwkrg9rthk9rn7j2zze4gezmmjk9qftf")]
+	public void Decode_AcceptsCompactSizeUnknownReceiver(string address)
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(2, ua.Revision);
+		Assert.Single(ua.Receivers);
+		Assert.NotNull(ua.GetPoolReceiver<OrchardReceiver>());
 	}
 
 	[Test]

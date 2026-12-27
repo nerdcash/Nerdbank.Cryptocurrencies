@@ -159,9 +159,23 @@ internal static class UnifiedEncoding
 		elements = elementsList;
 		while (data.Length > 0)
 		{
-			byte typeCode = data.Span[0];
-			data = data[1..];
-			data = data[CompactSize.Decode(data.Span, out ulong keyLengthUL)..];
+			// ZIP-316 encodes both the typecode and the length as CompactSize.
+			if (!TryReadCompactSize(data.Span, out ulong typeCodeUL, out int typeCodeLength) || typeCodeUL > 0x2000000)
+			{
+				errorCode = DecodeError.UnrecognizedAddressType;
+				errorMessage = Strings.UnrecognizedAddress;
+				return false;
+			}
+
+			data = data[typeCodeLength..];
+			if (!TryReadCompactSize(data.Span, out ulong keyLengthUL, out int keyLengthSize) || keyLengthUL > 0x2000000)
+			{
+				errorCode = DecodeError.UnexpectedLength;
+				errorMessage = Strings.InvalidAddressLength;
+				return false;
+			}
+
+			data = data[keyLengthSize..];
 			int elementLength = checked((int)keyLengthUL);
 
 			// Process each receiver type we support, and quietly ignore any we don't.
@@ -172,7 +186,7 @@ internal static class UnifiedEncoding
 				return false;
 			}
 
-			elementsList.Add(new UnknownElement(typeCode, data[..elementLength]));
+			elementsList.Add(new UnknownElement((uint)typeCodeUL, data[..elementLength]));
 
 			// Move on to the next receiver.
 			data = data[elementLength..];
@@ -282,6 +296,38 @@ internal static class UnifiedEncoding
 	}
 
 	/// <summary>
+	/// Reads a CompactSize value when the buffer is long enough to contain it.
+	/// </summary>
+	/// <param name="buffer">The buffer to decode from.</param>
+	/// <param name="value">Receives the decoded integer.</param>
+	/// <param name="bytesRead">Receives the number of bytes consumed.</param>
+	/// <returns><see langword="true" /> if a complete CompactSize value was read.</returns>
+	private static bool TryReadCompactSize(ReadOnlySpan<byte> buffer, out ulong value, out int bytesRead)
+	{
+		value = 0;
+		bytesRead = 0;
+		if (buffer.IsEmpty)
+		{
+			return false;
+		}
+
+		int needed = buffer[0] switch
+		{
+			< 0xfd => 1,
+			0xfd => 3,
+			0xfe => 5,
+			_ => 9,
+		};
+		if (buffer.Length < needed)
+		{
+			return false;
+		}
+
+		bytesRead = CompactSize.Decode(buffer, out value);
+		return true;
+	}
+
+	/// <summary>
 	/// Represents an element read from a unified encoding.
 	/// </summary>
 	internal class UnknownElement : IUnifiedEncodingElement
@@ -291,14 +337,19 @@ internal static class UnifiedEncoding
 		/// </summary>
 		/// <param name="typeCode">The type code.</param>
 		/// <param name="content">The content of the element.</param>
-		internal UnknownElement(byte typeCode, ReadOnlyMemory<byte> content)
+		internal UnknownElement(uint typeCode, ReadOnlyMemory<byte> content)
 		{
 			this.UnifiedTypeCode = typeCode;
 			this.Content = content;
 		}
 
+		/// <summary>
+		/// Gets the CompactSize typecode of this element.
+		/// </summary>
+		public uint UnifiedTypeCode { get; }
+
 		/// <inheritdoc/>
-		public byte UnifiedTypeCode { get; }
+		byte IUnifiedEncodingElement.UnifiedTypeCode => checked((byte)this.UnifiedTypeCode);
 
 		/// <inheritdoc/>
 		public int UnifiedDataLength => this.Content.Length;

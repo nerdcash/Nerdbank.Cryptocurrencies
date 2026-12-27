@@ -74,6 +74,20 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void Create_RejectsAddressWithUnrecognizedReceiver()
+	{
+		ZcashAddress withUnknownReceiver = ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg");
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(withUnknownReceiver, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void WithMetadata_RejectsUnrecognizedReceiver()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));
+		Assert.Throws<NotSupportedException>(() => withUnknownReceiver.WithMetadata(new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 }));
+	}
+
+	[Test]
 	public void Create_RejectsSproutAddresses()
 	{
 		// Per the spec, sprout addresses are not allowed.

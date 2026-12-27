@@ -40,7 +40,7 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	{
 		get
 		{
-			return this.receivers.Count == 1
+			return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 				? this.receivers[0].ReceiverEncodingLength
 				: throw new NotSupportedException("This unified address is not a raw receiver address.");
 		}
@@ -51,7 +51,7 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	{
 		get
 		{
-			return this.receivers.Count == 1
+			return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 				? this.receivers[0].UnifiedTypeCode
 				: throw new NotSupportedException("This unified address is not a raw receiver address and cannot be embedded into another unified address.");
 		}
@@ -74,7 +74,7 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	/// <inheritdoc/>
 	internal override int GetReceiverEncoding(Span<byte> output)
 	{
-		return this.receivers.Count == 1
+		return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 			? this.receivers[0].GetReceiverEncoding(output)
 			: throw new NotSupportedException("This unified address is not a raw receiver address.");
 	}

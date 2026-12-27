@@ -75,7 +75,21 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </summary>
 	/// <param name="metadata">The new set of metadata to apply to the address. This will replace all metadata previously in the address.</param>
 	/// <returns>The address with <paramref name="metadata"/> applied.</returns>
-	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata) => metadata == this.Metadata ? this : Create(this.Receivers, metadata, this.Revision);
+	/// <exception cref="NotSupportedException">Thrown when this address contains an unrecognized receiver that cannot be preserved while replacing metadata.</exception>
+	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata)
+	{
+		if (metadata == this.Metadata)
+		{
+			return this;
+		}
+
+		if (this.HasUnrecognizedReceiver)
+		{
+			throw new NotSupportedException("Unified Addresses with unrecognized receivers cannot be re-encoded.");
+		}
+
+		return Create(this.Receivers, metadata, this.Revision);
+	}
 
 	/// <summary>
 	/// Creates a unified address from a list of address sources.
@@ -184,6 +198,11 @@ public abstract class UnifiedAddress : ZcashAddress
 		ZcashNetwork? network = null;
 		foreach (ZcashAddress receiver in receivers)
 		{
+			if (receiver is UnifiedAddress { HasUnrecognizedReceiver: true })
+			{
+				throw new ArgumentException("Unified Addresses with unrecognized receivers cannot be specified as one receiver in another UA.");
+			}
+
 			byte typeCode;
 			try
 			{
@@ -318,8 +337,8 @@ public abstract class UnifiedAddress : ZcashAddress
 		// Walk over each receiver.
 		List<ZcashAddress> receiverAddresses = new(elements.Count);
 		UnifiedEncodingMetadata metadata = UnifiedEncodingMetadata.Default;
-		HashSet<byte> seenTypeCodes = new();
-		byte? previousTypeCode = null;
+		HashSet<uint> seenTypeCodes = new();
+		uint? previousTypeCode = null;
 		bool hasShieldedReceiver = false;
 		bool hasRecognizedTransparentReceiver = false;
 		bool hasPqReceiver = false;
@@ -337,7 +356,7 @@ public abstract class UnifiedAddress : ZcashAddress
 				return false;
 			}
 
-			if (previousTypeCode is byte previous && element.UnifiedTypeCode < previous)
+			if (previousTypeCode is uint previous && element.UnifiedTypeCode < previous)
 			{
 				errorCode = DecodeError.Other;
 				errorMessage = Strings.UnifiedTypeCodesOutOfOrder;
