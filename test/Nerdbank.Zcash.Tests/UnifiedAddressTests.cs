@@ -117,6 +117,22 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void Decode_AcceptsUnknownReceiver0xFD()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu157tpr80x9tgx6emfffwsvvae0x9q4nct6aw65frm7x5e56zn8xzklvcvp6xld95l34szs5jcy4wy76d6kadqgslpazhv87wxpypqfkdacxctjl4vy5539nxrpddz38xgcjyvf238mr7gw6qsrnnaay2x8yuq7vcq2j"));
+		Assert.Equal(2, ua.Revision);
+		Assert.Equal(ZcashAddress.Decode(ValidUnifiedAddressOrchard).GetPoolReceiver<OrchardReceiver>(), ua.GetPoolReceiver<OrchardReceiver>());
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(ua, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void Decode_RejectsNonCanonicalCompactSizeTypeCode()
+	{
+		Assert.False(ZcashAddress.TryDecode("tu1znrq8rx8u3s99w93srslre0x2hwp3n8cz9t8u35msu5sgxe2d39qpsan8vkke3ze5r8ec7u2deldf23fwhs95z63qg3", out _, out _, out _));
+		Assert.True(ZcashAddress.TryDecode("tu1xutrwp58eyuhxztt0ek2vhlpna77cnrwuapna83lrhsmxcfrs58zzy89t2sk0c0d2t2est09d8neuh864u0adx2g", out _, out _, out _));
+	}
+
+	[Test]
 	public void Create_RejectsSproutAddresses()
 	{
 		// Per the spec, sprout addresses are not allowed.

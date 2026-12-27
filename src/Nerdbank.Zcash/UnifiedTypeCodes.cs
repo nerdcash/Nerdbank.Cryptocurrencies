@@ -69,7 +69,7 @@ internal static class UnifiedTypeCodes
 	/// The upper bound of metadata type codes that MUST be understood by a decoder or else the UA must be rejected.
 	/// ZIP-316 revision 0 UAs must reject any type codes in this range.
 	/// </summary>
-	internal const byte MustUnderstandTypeCodeEnd = 0xfd;
+	internal const byte MustUnderstandTypeCodeEnd = 0xfc;
 
 	/// <summary>
 	/// The range of type codes that are reserved for metadata.

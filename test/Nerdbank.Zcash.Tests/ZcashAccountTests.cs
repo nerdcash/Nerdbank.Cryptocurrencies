@@ -281,6 +281,9 @@ public class ZcashAccountTests : TestBase
 
 		ZcashAddress unknownOnly = ZcashAddress.Decode("tu1m62k3rtl3q9rlffx7zcyawcsuggz5updyxfv7qjd0phn9tp97erx2zfw2dnup7zx2fh04uyqtsths09jrnxvrt");
 		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(unknownOnly));
+
+		ZcashAddress withUnknownFdReceiver = ZcashAddress.Decode("tu157tpr80x9tgx6emfffwsvvae0x9q4nct6aw65frm7x5e56zn8xzklvcvp6xld95l34szs5jcy4wy76d6kadqgslpazhv87wxpypqfkdacxctjl4vy5539nxrpddz38xgcjyvf238mr7gw6qsrnnaay2x8yuq7vcq2j");
+		Assert.False(this.DefaultAccount.AddressSendsToThisAccount(withUnknownFdReceiver));
 	}
 
 	[Test]

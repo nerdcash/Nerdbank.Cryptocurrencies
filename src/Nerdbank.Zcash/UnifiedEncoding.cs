@@ -338,7 +338,7 @@ internal static class UnifiedEncoding
 		}
 
 		bytesRead = CompactSize.Decode(buffer, out value);
-		return true;
+		return bytesRead == CompactSize.GetEncodedLength(value);
 	}
 
 	/// <summary>
