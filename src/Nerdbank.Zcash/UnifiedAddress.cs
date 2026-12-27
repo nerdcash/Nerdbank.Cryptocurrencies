@@ -70,7 +70,7 @@ public abstract class UnifiedAddress : ZcashAddress
 	/// </summary>
 	/// <param name="metadata">The new set of metadata to apply to the address. This will replace all metadata previously in the address.</param>
 	/// <returns>The address with <paramref name="metadata"/> applied.</returns>
-	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata) => metadata == this.Metadata ? this : Create(this.Receivers, metadata);
+	public UnifiedAddress WithMetadata(UnifiedEncodingMetadata metadata) => metadata == this.Metadata ? this : Create(this.Receivers, metadata, this.Revision);
 
 	/// <summary>
 	/// Creates a unified address from a list of address sources.
@@ -167,9 +167,9 @@ public abstract class UnifiedAddress : ZcashAddress
 		Requires.Argument(receivers.Count > 0, nameof(receivers), "Cannot create a unified address with no receivers.");
 		Requires.NotNull(metadata);
 
-		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata)
+		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision)
 		{
-			// If the only receiver is a UA, just return it.
+			// If the only receiver is a UA that already satisfies the requested revision, just return it.
 			return existingUnifiedAddress;
 		}
 
@@ -303,28 +303,39 @@ public abstract class UnifiedAddress : ZcashAddress
 		}
 
 		bool shieldedOnlyPrefix = humanReadablePart is HumanReadablePart.R2.Shielded.MainNet or HumanReadablePart.R2.Shielded.TestNet;
-		bool transparentIncludingPrefix = humanReadablePart is HumanReadablePart.R2.Transparent.MainNet or HumanReadablePart.R2.Transparent.TestNet;
 
 		// Walk over each receiver.
 		List<ZcashAddress> receiverAddresses = new(elements.Count);
 		UnifiedEncodingMetadata metadata = UnifiedEncodingMetadata.Default;
+		HashSet<byte> seenTypeCodes = new();
 		bool hasShieldedReceiver = false;
 		bool hasRecognizedTransparentReceiver = false;
 		bool hasPqReceiver = false;
-		bool hasUnrecognizedReceiver = false;
+		bool hasP2pkhReceiver = false;
+		bool hasP2shReceiver = false;
 		bool hasLegacyTransparentOrSapling = false;
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
+			if (!seenTypeCodes.Add(element.UnifiedTypeCode))
+			{
+				errorCode = DecodeError.Other;
+				errorMessage = Strings.DuplicateUnifiedTypeCode;
+				result = null;
+				return false;
+			}
+
 			switch (element.UnifiedTypeCode)
 			{
 				case UnifiedTypeCodes.TransparentP2PKH:
 					receiverAddresses.Add(new TransparentP2PKHAddress(new TransparentP2PKHReceiver(element.Content.Span), network));
 					hasRecognizedTransparentReceiver = true;
+					hasP2pkhReceiver = true;
 					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.TransparentP2SH:
 					receiverAddresses.Add(new TransparentP2SHAddress(new TransparentP2SHReceiver(element.Content.Span), network));
 					hasRecognizedTransparentReceiver = true;
+					hasP2shReceiver = true;
 					hasLegacyTransparentOrSapling = true;
 					break;
 				case UnifiedTypeCodes.Sapling:
@@ -341,14 +352,6 @@ public abstract class UnifiedAddress : ZcashAddress
 					{
 						errorCode = DecodeError.UnexpectedLength;
 						errorMessage = Strings.FormatPqReceiverInvalidLength(TransparentPqReceiver.Length);
-						result = null;
-						return false;
-					}
-
-					if (hasPqReceiver)
-					{
-						errorCode = DecodeError.Other;
-						errorMessage = Strings.PqReceiverCombinationNotAllowed;
 						result = null;
 						return false;
 					}
@@ -374,11 +377,6 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				default:
-					if (element.UnifiedTypeCode < UnifiedTypeCodes.MustUnderstandTypeCodeStart)
-					{
-						hasUnrecognizedReceiver = true;
-					}
-
 					break;
 			}
 		}
@@ -391,18 +389,18 @@ public abstract class UnifiedAddress : ZcashAddress
 			return false;
 		}
 
-		if (shieldedOnlyPrefix && (hasRecognizedTransparentReceiver || hasPqReceiver))
+		if (hasP2pkhReceiver && hasP2shReceiver)
 		{
 			errorCode = DecodeError.Other;
-			errorMessage = Strings.TransparentReceiverNotAllowedInZuAddress;
+			errorMessage = Strings.P2pkhAndP2shNotAllowed;
 			result = null;
 			return false;
 		}
 
-		if (transparentIncludingPrefix && !hasRecognizedTransparentReceiver && !hasUnrecognizedReceiver)
+		if (shieldedOnlyPrefix && (hasRecognizedTransparentReceiver || hasPqReceiver))
 		{
 			errorCode = DecodeError.Other;
-			errorMessage = Strings.TuAddressRequiresTransparentReceiver;
+			errorMessage = Strings.TransparentReceiverNotAllowedInZuAddress;
 			result = null;
 			return false;
 		}
@@ -430,7 +428,7 @@ public abstract class UnifiedAddress : ZcashAddress
 		{
 			result = orchardAddr.WithMetadata(metadata);
 		}
-		else if (receiverAddresses.Count == 1 && receiverAddresses[0] is TransparentPqAddress pqAddr)
+		else if (receiverAddresses.Count == 1 && receiverAddresses[0] is TransparentPqAddress pqAddr && revision == 2)
 		{
 			result = metadata == UnifiedEncodingMetadata.Default
 				? new TransparentPqAddress(address, pqAddr.GetPoolReceiver<TransparentPqReceiver>()!.Value, network)

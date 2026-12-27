@@ -221,10 +221,32 @@ public class TransparentPqAddressTests : TestBase
 	[Arguments("tu1fsxvncrd6h9qtgh4cymj8j8h5j88g8s5w239avxa50wfr2pxrlkxw0mm4z52a76yz2rzztss2ra9w2exaxasxgrrt2tl6d3f9jkgycpc0qyz40fdnzqt694csrp")]
 	[Arguments("tu1yg00xufwl6a7cvprarflmg4tqgr8ft74zprna02dwf72lshkydw8ggdnx3w9fdh7av58l8kuk008qee9fr5c2k23zey7nltttxvmheqafgd4uts5xfldnus7d98s2dcmd6uftake2ntefeuwnlt5vt29gy83f35v")]
 	[Arguments("u1n7vetea73wqnx6lru8fke0plu23lzaxm7nmdkg7pcgn5rmqmwh7sng4sdzu4nvqe2ul0s4n9nhsgetr8p5xpamnn")]
-	[Arguments("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4")]
+	[Arguments("tu1wmh32kr8v3qnceqecvvh450p0jm2krfatftrjt898u45kt8acha5y7cd3z933f3jlt6yv9a6h7rrrkhdd652lvvyk8len8n4cnlw6a")]
+	[Arguments("tu1c05tnvjnexvmwu8pzltkas2myd536ap06n3cz8e2w060gl5ven3uqdnaylv6clwruc9e2pcm87hzjrs6qr49w3h75d7scwssw385qew8nu0zwm2s2t5wkyduhf98pq8vq2qkxmd450vuwmch9uep68jzgx2dxnm6ufs3at7k6svh5qa0jjxqd8zxt007ejyfm0uphkaqdwpqusaehrz8jpwtsjvzwm7etygp907u")]
 	public void Decode_RejectsInvalidPqOrRevision2Encodings(string address)
 	{
 		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision2TuOrchardOnly()
+	{
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4"));
+		Assert.Equal(2, orchard.Revision);
+		Assert.True(orchard.HasShieldedReceiver);
+		Assert.StartsWith("tu1", orchard.Address);
+		Assert.Equal(ZcashAddress.Decode(ValidUnifiedAddressOrchard).GetPoolReceiver<OrchardReceiver>(), orchard.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
+	public void Decode_Revision1PqOnly_PreservesRevision()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("ur1nd4z2g352k4u3mf7s5kw3rm02uslg5kz9xehrtknr8lcmq3tg05wz5qmlkf3v70f8jh9j6f8fs7ls3n3sq240dc0"));
+		Assert.Equal(1, ua.Revision);
+		Assert.StartsWith("ur1", ua.Address);
+		Assert.False(ua.HasShieldedReceiver);
+		Assert.Equal(CreateSpecReceiver(), ua.GetPoolReceiver<TransparentPqReceiver>());
+		Assert.IsNotType<TransparentPqAddress>(ua);
 	}
 
 	[Test]
@@ -275,6 +297,29 @@ public class TransparentPqAddressTests : TestBase
 		Assert.Equal(metadata, updated.Metadata);
 		Assert.Equal(address.GetPoolReceiver<TransparentPqReceiver>(), updated.GetPoolReceiver<TransparentPqReceiver>());
 		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(updated.Address)).Metadata);
+	}
+
+	[Test]
+	[Arguments("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj", "zu1")]
+	[Arguments("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4", "zu1")]
+	[Arguments("tu1zeqea5v2nk0ztj8689q8ma5ewv6gm983tv3kaee92e2eadlh8k2y7v5fd8puc5az2rm", "tu1")]
+	public void WithMetadata_PreservesRevision2Prefix(string address, string expectedPrefix)
+	{
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = decoded.WithMetadata(metadata);
+
+		Assert.StartsWith(expectedPrefix, updated.Address);
+		Assert.Equal(2, updated.Revision);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(updated.Address)).Revision);
+
+		UnifiedAddress restored = updated.WithMetadata(UnifiedEncodingMetadata.Default);
+		Assert.StartsWith(expectedPrefix, restored.Address);
+		Assert.Equal(2, restored.Revision);
+		Assert.Equal(UnifiedEncodingMetadata.Default, restored.Metadata);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), restored.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(decoded.GetPoolReceiver<TransparentP2PKHReceiver>(), restored.GetPoolReceiver<TransparentP2PKHReceiver>());
 	}
 
 	private static TransparentPqReceiver CreateSpecReceiver() => new(TransparentPqReceiver.BonsaiScheme, SpecExampleCommitment);

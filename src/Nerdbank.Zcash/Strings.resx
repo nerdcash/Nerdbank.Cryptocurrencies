@@ -180,6 +180,12 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>No memo can be provided when the receiver is a transparent address.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>This Unified Address contains the same type code more than once.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>A Unified Address must not contain both P2PKH and P2SH transparent receivers.</value>
+  </data>
   <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
     <value>A Unified Address with a post-quantum transparent receiver may only also contain an Orchard receiver.</value>
   </data>
@@ -221,9 +227,6 @@
   </data>
   <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
     <value>A Revision 2 shielded-only Unified Address must not contain transparent receivers.</value>
-  </data>
-  <data name="TuAddressRequiresTransparentReceiver" xml:space="preserve">
-    <value>A Revision 2 transparent-including Unified Address must contain a transparent receiver.</value>
   </data>
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>This Unified Address must contain at least one shielded receiver.</value>

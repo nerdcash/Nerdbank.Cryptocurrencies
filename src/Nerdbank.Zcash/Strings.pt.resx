@@ -177,6 +177,12 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>Nenhum memo pode ser fornecido quando o destinatário é um endereço transparente.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>Este endereço unificado contém o mesmo código de tipo mais de uma vez.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>Um endereço unificado não deve conter recetores transparentes P2PKH e P2SH em simultâneo.</value>
+  </data>
   <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
     <value>Um endereço unificado com um destinatário transparente pós-quântico só pode conter também um destinatário Orchard.</value>
   </data>
@@ -218,9 +224,6 @@
   </data>
   <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
     <value>Um endereço unificado somente protegido da revisão 2 não deve conter destinatários transparentes.</value>
-  </data>
-  <data name="TuAddressRequiresTransparentReceiver" xml:space="preserve">
-    <value>Um endereço unificado da revisão 2 que inclui transparentes deve conter um destinatário transparente.</value>
   </data>
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>Este endereço unificado deve conter pelo menos um destinatário protegido.</value>

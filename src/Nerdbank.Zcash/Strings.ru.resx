@@ -177,6 +177,12 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>Никакая памятка не может быть предоставлена, когда приемник является прозрачным адресом.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>Этот унифицированный адрес содержит один и тот же код типа более одного раза.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>Унифицированный адрес не должен одновременно содержать прозрачных получателей P2PKH и P2SH.</value>
+  </data>
   <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
     <value>Унифицированный адрес с постквантовым прозрачным получателем может дополнительно содержать только получателя Orchard.</value>
   </data>
@@ -218,9 +224,6 @@
   </data>
   <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
     <value>Унифицированный адрес редакции 2 только для экранированных средств не должен содержать прозрачных получателей.</value>
-  </data>
-  <data name="TuAddressRequiresTransparentReceiver" xml:space="preserve">
-    <value>Унифицированный адрес редакции 2 с прозрачными получателями должен содержать прозрачного получателя.</value>
   </data>
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>Этот унифицированный адрес должен содержать хотя бы одного экранированного получателя.</value>

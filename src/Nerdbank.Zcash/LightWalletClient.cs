@@ -630,7 +630,9 @@ public partial class LightWalletClient : IDisposable
 		return d.pool switch
 		{
 			uniffi.LightWallet.Pool.Ironwood => item with { Pool = Pool.Ironwood },
-			uniffi.LightWallet.Pool.Transparent or uniffi.LightWallet.Pool.Sapling or uniffi.LightWallet.Pool.Orchard => item,
+			uniffi.LightWallet.Pool.Transparent => item with { Pool = Pool.Transparent },
+			uniffi.LightWallet.Pool.Sapling => item with { Pool = Pool.Sapling },
+			uniffi.LightWallet.Pool.Orchard => item with { Pool = Pool.Orchard },
 			_ => throw new NotSupportedException(),
 		};
 	}

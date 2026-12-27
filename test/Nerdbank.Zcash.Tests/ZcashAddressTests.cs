@@ -78,6 +78,8 @@ public class ZcashAddressTests : TestBase
 	[Arguments(ValidTexAddress, typeof(TexAddress))]
 	[Arguments("tutest1zrphze6tmkl60jytvaj5cp088kzlz6t698ey8m5ym9an9d03spemy6pjssejp8485mspu0d8wws84namazud8edmhe55z25hcauuhc4uy5hqew5t5kjq24a2xc5x7w9k93p85ddp0m5d3qxvuagm4td39yn4vgzh", typeof(UnifiedAddress))]
 	[Arguments("tu1xutrwp58eyuhxztt0ek2vhlpna77cnrwuapna83lrhsmxcfrs58zzy89t2sk0c0d2t2est09d8neuh864u0adx2g", typeof(TransparentPqAddress))]
+	[Arguments("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4", typeof(UnifiedAddress))]
+	[Arguments("ur1nd4z2g352k4u3mf7s5kw3rm02uslg5kz9xehrtknr8lcmq3tg05wz5qmlkf3v70f8jh9j6f8fs7ls3n3sq240dc0", typeof(UnifiedAddress))]
 	public void Decode_ReturnsAppropriateType(string address, object expectedKind)
 	{
 		// The parameter is typed as object rather than Type because TUnit's generated metadata for a Type parameter

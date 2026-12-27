@@ -17,6 +17,23 @@ public class TransactionLineItemTests : TestBase
 	}
 
 	[Test]
+	public void Pool_Unspecified_InfersTransparentForPqDestinations()
+	{
+		byte[] commitment = new byte[32];
+		TransparentPqAddress pqOnly = new(new TransparentPqReceiver(TransparentPqReceiver.BonsaiScheme, commitment));
+		Transaction.LineItem pqItem = new(pqOnly, 1m, Memo.NoMemo);
+		Assert.Equal(Pool.Transparent, pqItem.Pool);
+
+		UnifiedAddress metadataWrapped = pqOnly.WithMetadata(new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 });
+		Assert.IsNotType<TransparentPqAddress>(metadataWrapped);
+		Transaction.LineItem wrappedItem = new(metadataWrapped, 1m, Memo.NoMemo);
+		Assert.Equal(Pool.Transparent, wrappedItem.Pool);
+
+		TransparentP2PKHAddress transparent = (TransparentP2PKHAddress)ZcashAddress.Decode(ValidTransparentP2PKHAddress);
+		Assert.Equal(Pool.Transparent, new Transaction.LineItem(transparent, 1m, Memo.NoMemo).Pool);
+	}
+
+	[Test]
 	[Arguments(false)]
 	[Arguments(true)]
 	public void GetDownloadedTransactions_Ironwood_PreservesPoolAndOrchardReceiver(bool multipleReceivers)

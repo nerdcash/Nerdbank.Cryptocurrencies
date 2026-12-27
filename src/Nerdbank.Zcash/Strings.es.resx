@@ -177,6 +177,12 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>No se puede proporcionar una nota cuando el receptor es una dirección transparente.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>Esta dirección unificada contiene el mismo código de tipo más de una vez.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>Una dirección unificada no debe contener receptores transparentes P2PKH y P2SH a la vez.</value>
+  </data>
   <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
     <value>Una dirección unificada con un receptor transparente post-cuántico solo puede contener también un receptor Orchard.</value>
   </data>
@@ -218,9 +224,6 @@
   </data>
   <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
     <value>Una dirección unificada de solo protegido de la revisión 2 no debe contener receptores transparentes.</value>
-  </data>
-  <data name="TuAddressRequiresTransparentReceiver" xml:space="preserve">
-    <value>Una dirección unificada de la revisión 2 que incluye transparentes debe contener un receptor transparente.</value>
   </data>
   <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
     <value>Esta dirección unificada debe contener al menos un receptor protegido.</value>

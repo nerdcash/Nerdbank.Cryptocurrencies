@@ -24,8 +24,10 @@ public partial record Transaction
 			get => this.pool ?? this.ToAddress switch
 			{
 				TransparentAddress => Pool.Transparent,
+				TransparentPqAddress => Pool.Transparent,
 				SaplingAddress => Pool.Sapling,
 				OrchardAddress => Pool.Orchard,
+				UnifiedAddress { HasShieldedReceiver: false } => Pool.Transparent,
 				null => throw new InvalidOperationException("This struct hasn't been initialized."),
 				_ => throw new NotSupportedException(),
 			};
