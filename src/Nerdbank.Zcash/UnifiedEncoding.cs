@@ -117,7 +117,7 @@ internal static class UnifiedEncoding
 			{
 				if (unifiedCharsSharedArray is not null)
 				{
-					ArrayPool<char>.Shared.Return(unifiedCharsSharedArray);
+					ArrayPool<char>.Shared.Return(unifiedCharsSharedArray, clearArray: true);
 				}
 			}
 		}
@@ -125,7 +125,7 @@ internal static class UnifiedEncoding
 		{
 			if (unifiedBytesSharedArray is not null)
 			{
-				ArrayPool<byte>.Shared.Return(unifiedBytesSharedArray);
+				ArrayPool<byte>.Shared.Return(unifiedBytesSharedArray, clearArray: true);
 			}
 		}
 	}
@@ -269,7 +269,7 @@ internal static class UnifiedEncoding
 		}
 		finally
 		{
-			ArrayPool<byte>.Shared.Return(arrayBufferSharedArray);
+			ArrayPool<byte>.Shared.Return(arrayBufferSharedArray, clearArray: true);
 		}
 
 		void RoundG(byte i, Span<byte> hash, Span<byte> arrayBuffer)
@@ -277,8 +277,8 @@ internal static class UnifiedEncoding
 			Span<byte> personalization = stackalloc byte[StartingGPersonalization.Length];
 			StartingGPersonalization.CopyTo(personalization);
 			personalization[^3] = i;
-			ushort top = checked((ushort)CeilDiv(rightLength, F4OutputLength));
-			for (ushort j = 0; j < top; j++)
+			int top = CeilDiv(rightLength, F4OutputLength);
+			for (int j = 0; j < top; j++)
 			{
 				personalization[^2] = (byte)(j & 0xff);
 				personalization[^1] = (byte)(j >> 8);

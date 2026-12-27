@@ -48,6 +48,20 @@ public class TransactionLineItemTests : TestBase
 	}
 
 	[Test]
+	public void Pool_Unspecified_InfersPoolWhenCreateWrapsDecodedSingleReceiver()
+	{
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj"));
+		UnifiedAddress rebuiltOrchard = UnifiedAddress.Create([orchard], metadata);
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(rebuiltOrchard, 1m, Memo.NoMemo).Pool);
+
+		UnifiedAddress sapling = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(ValidUnifiedAddressSapling));
+		UnifiedAddress rebuiltSapling = UnifiedAddress.Create([sapling], metadata);
+		Assert.Equal(Pool.Sapling, new Transaction.LineItem(rebuiltSapling, 1m, Memo.NoMemo).Pool);
+	}
+
+	[Test]
 	[Arguments(false)]
 	[Arguments(true)]
 	public void GetDownloadedTransactions_Ironwood_PreservesPoolAndOrchardReceiver(bool multipleReceivers)

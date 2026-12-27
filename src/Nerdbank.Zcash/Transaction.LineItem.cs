@@ -28,18 +28,33 @@ public partial record Transaction
 				SaplingAddress => Pool.Sapling,
 				OrchardAddress => Pool.Orchard,
 				UnifiedAddress { HasShieldedReceiver: false, HasUnrecognizedReceiver: false } => Pool.Transparent,
-				UnifiedAddress { HasUnrecognizedReceiver: false, Receivers: [{ } soleReceiver] } => soleReceiver switch
-				{
-					OrchardAddress => Pool.Orchard,
-					SaplingAddress => Pool.Sapling,
-					TransparentAddress => Pool.Transparent,
-					TransparentPqAddress => Pool.Transparent,
-					_ => throw new NotSupportedException(),
-				},
+				UnifiedAddress { HasUnrecognizedReceiver: false, Receivers: [_] } ua => InferSingleReceiverPool(ua),
 				null => throw new InvalidOperationException("This struct hasn't been initialized."),
 				_ => throw new NotSupportedException(),
 			};
 			init => this.pool = value;
+		}
+
+		private static Pool InferSingleReceiverPool(UnifiedAddress ua)
+		{
+			if (ua.GetPoolReceiver<OrchardReceiver>() is not null)
+			{
+				return Pool.Orchard;
+			}
+
+			if (ua.GetPoolReceiver<SaplingReceiver>() is not null)
+			{
+				return Pool.Sapling;
+			}
+
+			if (ua.GetPoolReceiver<TransparentPqReceiver>() is not null
+				|| ua.GetPoolReceiver<TransparentP2PKHReceiver>() is not null
+				|| ua.GetPoolReceiver<TransparentP2SHReceiver>() is not null)
+			{
+				return Pool.Transparent;
+			}
+
+			throw new NotSupportedException();
 		}
 	}
 }

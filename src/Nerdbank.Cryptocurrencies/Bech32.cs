@@ -125,7 +125,7 @@ public sealed class Bech32
 		}
 		finally
 		{
-			ArrayPool<byte>.Shared.Return(encodedWithChecksumArray);
+			ArrayPool<byte>.Shared.Return(encodedWithChecksumArray, clearArray: true);
 		}
 	}
 
@@ -234,7 +234,7 @@ public sealed class Bech32
 		}
 		finally
 		{
-			ArrayPool<byte>.Shared.Return(dataAndChecksum5bitBytesArray);
+			ArrayPool<byte>.Shared.Return(dataAndChecksum5bitBytesArray, clearArray: true);
 		}
 	}
 
@@ -570,7 +570,7 @@ public sealed class Bech32
 		}
 		finally
 		{
-			ArrayPool<byte>.Shared.Return(valuesArray);
+			ArrayPool<byte>.Shared.Return(valuesArray, clearArray: true);
 		}
 	}
 
@@ -599,7 +599,7 @@ public sealed class Bech32
 		}
 		finally
 		{
-			ArrayPool<byte>.Shared.Return(valuesArray);
+			ArrayPool<byte>.Shared.Return(valuesArray, clearArray: true);
 		}
 	}
 }
