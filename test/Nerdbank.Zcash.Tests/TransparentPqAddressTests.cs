@@ -289,6 +289,11 @@ public class TransparentPqAddressTests : TestBase
 		Assert.False(ua.HasShieldedReceiver);
 		Assert.Equal(CreateSpecReceiver(), ua.GetPoolReceiver<TransparentPqReceiver>());
 		Assert.IsNotType<TransparentPqAddress>(ua);
+
+		UnifiedAddress updated = ua.WithMetadata(new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 });
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(CreateSpecReceiver(), updated.GetPoolReceiver<TransparentPqReceiver>());
 	}
 
 	[Test]

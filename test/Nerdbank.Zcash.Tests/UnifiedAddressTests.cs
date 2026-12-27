@@ -102,6 +102,55 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void WithMetadata_PromotesRevision0UnknownReceiverAddress()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1v6e3n26893s4uergtj7ucwd2z902tladn6zngdfdmuj940g6wnv4y0m074x3w5ts5d46xgwyhtt86092xz5y3rnhfnyuwcvvd24tz8ufgr0ad8y68wwqcd3rat"));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = withUnknownReceiver.WithMetadata(metadata);
+
+		Assert.Equal(0, withUnknownReceiver.Revision);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(withUnknownReceiver.GetPoolReceiver<TransparentP2PKHReceiver>(), updated.GetPoolReceiver<TransparentP2PKHReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(updated.Address)).Revision);
+	}
+
+	[Test]
+	public void WithMetadata_PromotesRevision0ShieldedUnknownReceiverAddress()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("utest1rdzp4cfk7nteeuuta5xe9p8thxcljtxmhknlvnqp2mhx2k5re2z9kdvmsszxfx49e9v56ycxwf8u40tvj3av8jyenjjekaz4vku2hcnp8mdqcjpgcs"));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = withUnknownReceiver.WithMetadata(metadata);
+
+		Assert.Equal(0, withUnknownReceiver.Revision);
+		Assert.Equal(ZcashNetwork.TestNet, withUnknownReceiver.Network);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("zutest1", updated.Address);
+		Assert.Equal(withUnknownReceiver.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
+	}
+
+	[Test]
+	public void WithMetadata_LargeUnrecognizedReceiver_DoesNotOverflow()
+	{
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(ValidUnifiedAddressOrchard));
+		string encoded = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "LargeUnknownReceiverUnifiedAddress.txt")).Trim();
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(encoded));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = decoded.WithMetadata(metadata);
+
+		Assert.True(encoded.Length > 1_500_000);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("zu1", updated.Address);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(updated));
+	}
+
+	[Test]
 	public void WithMetadata_PreservesUnrecognizedReceiver()
 	{
 		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));

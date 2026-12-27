@@ -102,11 +102,24 @@ internal static class UnifiedEncoding
 
 			F4Jumble(unifiedBytes[..bytesWritten]);
 
-			Span<char> unifiedChars = stackalloc char[Bech32.GetEncodedLength(humanReadablePart.Length, unifiedBytes.Length)];
-			int finalLength = Bech32.Bech32m.Encode(humanReadablePart, unifiedBytes, unifiedChars);
-			Assumes.True(unifiedChars.Length == finalLength);
+			int unifiedCharsLength = Bech32.GetEncodedLength(humanReadablePart.Length, unifiedBytes.Length);
+			char[]? unifiedCharsSharedArray = null;
+			try
+			{
+				unifiedCharsSharedArray = ArrayPool<char>.Shared.Rent(unifiedCharsLength);
+				Span<char> unifiedChars = unifiedCharsSharedArray.AsSpan(0, unifiedCharsLength);
+				int finalLength = Bech32.Bech32m.Encode(humanReadablePart, unifiedBytes, unifiedChars);
+				Assumes.True(unifiedChars.Length == finalLength);
 
-			return unifiedChars.ToString();
+				return unifiedChars.ToString();
+			}
+			finally
+			{
+				if (unifiedCharsSharedArray is not null)
+				{
+					ArrayPool<char>.Shared.Return(unifiedCharsSharedArray);
+				}
+			}
 		}
 		finally
 		{
@@ -227,29 +240,37 @@ internal static class UnifiedEncoding
 			throw new ArgumentException($"The UA F4Jumble length must fall within [{MinF4JumbleInputLength}, {MaxF4JumbleInputLength}] but was {ua.Length}.", nameof(ua));
 		}
 
-		Span<byte> arrayBuffer = stackalloc byte[ua.Length];
-		ua.CopyTo(arrayBuffer);
-
 		byte leftLength = (byte)Math.Min(F4OutputLength, ua.Length / 2);
 		int rightLength = ua.Length - leftLength;
-		Span<byte> hash = stackalloc byte[F4OutputLength];
-
-		if (inverted)
+		byte[] arrayBufferSharedArray = ArrayPool<byte>.Shared.Rent(ua.Length);
+		try
 		{
-			RoundH(1, hash, arrayBuffer);
-			RoundG(1, hash, arrayBuffer);
-			RoundH(0, hash, arrayBuffer);
-			RoundG(0, hash, arrayBuffer);
-		}
-		else
-		{
-			RoundG(0, hash, arrayBuffer);
-			RoundH(0, hash, arrayBuffer);
-			RoundG(1, hash, arrayBuffer);
-			RoundH(1, hash, arrayBuffer);
-		}
+			Span<byte> arrayBuffer = arrayBufferSharedArray.AsSpan(0, ua.Length);
+			ua.CopyTo(arrayBuffer);
 
-		arrayBuffer[..ua.Length].CopyTo(ua);
+			Span<byte> hash = stackalloc byte[F4OutputLength];
+
+			if (inverted)
+			{
+				RoundH(1, hash, arrayBuffer);
+				RoundG(1, hash, arrayBuffer);
+				RoundH(0, hash, arrayBuffer);
+				RoundG(0, hash, arrayBuffer);
+			}
+			else
+			{
+				RoundG(0, hash, arrayBuffer);
+				RoundH(0, hash, arrayBuffer);
+				RoundG(1, hash, arrayBuffer);
+				RoundH(1, hash, arrayBuffer);
+			}
+
+			arrayBuffer.CopyTo(ua);
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(arrayBufferSharedArray);
+		}
 
 		void RoundG(byte i, Span<byte> hash, Span<byte> arrayBuffer)
 		{

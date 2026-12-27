@@ -62,7 +62,11 @@ static bool TrySendZec(string address, decimal amount)
         return false;
     }
 
-    if (addr.GetPoolReceiver<SaplingReceiver>() is { } sapling)
+    if (addr.GetPoolReceiver<OrchardReceiver>() is { } orchard)
+    {
+        SendCryptoToOrchard(orchard.D, orchard.Pkd, amount);
+    }
+    else if (addr.GetPoolReceiver<SaplingReceiver>() is { } sapling)
     {
         SendCryptoToSapling(sapling.D, sapling.Pkd, amount);
     }

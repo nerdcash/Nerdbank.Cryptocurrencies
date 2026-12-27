@@ -266,18 +266,7 @@ public abstract class UnifiedAddress : ZcashAddress
 			revision = 2;
 		}
 
-		string humanReadablePart = (network, revision, hasPqTransparentAddress || hasLegacyTransparentAddress) switch
-		{
-			(ZcashNetwork.MainNet, 0, _) => HumanReadablePart.R0.MainNet,
-			(ZcashNetwork.TestNet, 0, _) => HumanReadablePart.R0.TestNet,
-			(ZcashNetwork.MainNet, 1, _) => HumanReadablePart.R1.MainNet,
-			(ZcashNetwork.TestNet, 1, _) => HumanReadablePart.R1.TestNet,
-			(ZcashNetwork.MainNet, 2, true) => HumanReadablePart.R2.Transparent.MainNet,
-			(ZcashNetwork.TestNet, 2, true) => HumanReadablePart.R2.Transparent.TestNet,
-			(ZcashNetwork.MainNet, 2, false) => HumanReadablePart.R2.Shielded.MainNet,
-			(ZcashNetwork.TestNet, 2, false) => HumanReadablePart.R2.Shielded.TestNet,
-			_ => throw new NotSupportedException(),
-		};
+		string humanReadablePart = GetHumanReadablePart(network!.Value, revision, hasPqTransparentAddress || hasLegacyTransparentAddress);
 
 		string unifiedChars = UnifiedEncoding.Encode(humanReadablePart, receivers.Cast<IUnifiedEncodingElement>(), metadata);
 
@@ -549,11 +538,13 @@ public abstract class UnifiedAddress : ZcashAddress
 		}
 
 		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
+		bool hasTransparentReceiver = false;
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
 			if (!IsMetadataTypeCode(element.UnifiedTypeCode))
 			{
 				items.Add((element.UnifiedTypeCode, element.Content));
+				hasTransparentReceiver |= element.UnifiedTypeCode is UnifiedTypeCodes.TransparentP2PKH or UnifiedTypeCodes.TransparentP2SH or UnifiedTypeCodes.TransparentPqP2SH;
 			}
 		}
 
@@ -564,6 +555,19 @@ public abstract class UnifiedAddress : ZcashAddress
 			items.Add((metadataElement.UnifiedTypeCode, data.AsMemory(0, length)));
 		}
 
+		// ZIP-316 Revision 1 is withdrawn, and Revision 0 cannot carry MUST-understand metadata.
+		// Re-encoding must promote those inputs while preserving every raw receiver item.
+		int revision = address.Revision;
+		if (revision < 2 && (revision == 1 || metadata.HasMustUnderstandMetadata))
+		{
+			revision = 2;
+		}
+
+		if (revision != address.Revision)
+		{
+			humanReadablePart = GetHumanReadablePart(address.Network, revision, hasTransparentReceiver);
+		}
+
 		string reencoded = UnifiedEncoding.EncodeItems(humanReadablePart, items);
 		if (!TryParse(reencoded, out _, out errorMessage, out UnifiedAddress? result))
 		{
@@ -571,6 +575,22 @@ public abstract class UnifiedAddress : ZcashAddress
 		}
 
 		return result;
+	}
+
+	private static string GetHumanReadablePart(ZcashNetwork network, int revision, bool hasTransparentReceiver)
+	{
+		return (network, revision, hasTransparentReceiver) switch
+		{
+			(ZcashNetwork.MainNet, 0, _) => HumanReadablePart.R0.MainNet,
+			(ZcashNetwork.TestNet, 0, _) => HumanReadablePart.R0.TestNet,
+			(ZcashNetwork.MainNet, 1, _) => HumanReadablePart.R1.MainNet,
+			(ZcashNetwork.TestNet, 1, _) => HumanReadablePart.R1.TestNet,
+			(ZcashNetwork.MainNet, 2, true) => HumanReadablePart.R2.Transparent.MainNet,
+			(ZcashNetwork.TestNet, 2, true) => HumanReadablePart.R2.Transparent.TestNet,
+			(ZcashNetwork.MainNet, 2, false) => HumanReadablePart.R2.Shielded.MainNet,
+			(ZcashNetwork.TestNet, 2, false) => HumanReadablePart.R2.Shielded.TestNet,
+			_ => throw new NotSupportedException(),
+		};
 	}
 
 	private static bool IsMetadataTypeCode(uint typeCode)
