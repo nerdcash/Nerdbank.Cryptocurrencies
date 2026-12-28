@@ -112,10 +112,14 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 		-- `block` stays NULL until the matching `blocks` row exists. `mined_height` is
 		-- recorded as soon as the transaction is known to be mined, including during catch-up.
 		COALESCE(tx.mined_height, tx.block) AS block,
+		tx.block AS scanned_block,
+		coalesce(s.witness_settled_height, o.witness_settled_height, i.witness_settled_height) AS witness_settled_height,
 		txo.value,
 		txo.output_pool,
 		coalesce(s.recipient_key_scope, o.recipient_key_scope, i.recipient_key_scope) AS recipient_key_scope,
-		COALESCE(txo.from_account_uuid = txo.to_account_uuid, 0) AS is_change
+		-- The backend marks change only for internal-scope notes. A self-payment to an
+		-- external receiver stays income even though the sending account is this account.
+		COALESCE(txo.is_change, 0) AS is_change
 	FROM v_tx_outputs txo
 	INNER JOIN transactions tx ON tx.txid = txo.txid
 	LEFT OUTER JOIN sapling_received_notes s ON txo.output_pool = 2 AND s.transaction_id = tx.id_tx AND s.output_index = txo.output_index
@@ -130,6 +134,8 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 
 	SELECT
 		COALESCE(t.mined_height, t.block) AS block,
+		t.block AS scanned_block,
+		NULL AS witness_settled_height,
 		value_zat,
 		0, -- output_pool
 		0, -- recipient_key_scope
