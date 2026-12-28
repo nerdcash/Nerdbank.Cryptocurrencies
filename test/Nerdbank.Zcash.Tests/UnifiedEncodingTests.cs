@@ -58,6 +58,24 @@ public class UnifiedEncodingTests
 	}
 
 	[Test]
+	public void TryDecode_RejectsNonAsciiHrpThatExceedsPaddingBytes()
+	{
+		string hrp = "üüüüüüüüü";
+		byte[] payload = new byte[UnifiedEncoding.MinF4JumbleInputLength];
+		char[] encoded = new char[Bech32.GetEncodedLength(hrp.Length, payload.Length)];
+		int written = Bech32.Bech32m.Encode(hrp, payload, encoded);
+		string hostile = encoded.AsSpan(0, written).ToString();
+
+		Assert.True(hrp.Length <= UnifiedEncoding.PaddingLength);
+		Assert.True(System.Text.Encoding.UTF8.GetByteCount(hrp) > UnifiedEncoding.PaddingLength);
+		Assert.False(UnifiedEncoding.TryDecode(hostile, out _, out _, out DecodeError? errorCode, out string? errorMessage));
+		Assert.Equal(DecodeError.UnrecognizedHRP, errorCode);
+		Assert.Equal(Strings.UnrecognizedAddress, errorMessage);
+		Assert.False(ZcashAddress.TryDecode(hostile, out _, out _, out _));
+		Assert.False(UnifiedViewingKey.TryDecode(hostile, out _, out _, out _));
+	}
+
+	[Test]
 	public void TryDecode_RejectsEncodingLongerThanMaximum()
 	{
 		int maxEncodingLength = Bech32.GetEncodedLength(UnifiedEncoding.PaddingLength, UnifiedEncoding.MaxF4JumbleInputLength);
