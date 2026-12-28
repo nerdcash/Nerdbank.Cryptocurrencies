@@ -1752,15 +1752,14 @@ async fn watch_mempool<P: AsRef<Path>>(
     while let Some(raw_tx) = response.message().await? {
         if progress.is_some() {
             let tx = Transaction::read(raw_tx.data.reader(), BranchId::Sapling)?;
-            // Lightwalletd reports mempool transactions with height 0. Store those as unmined
-            // so balances do not treat the observation as a confirmation.
-            let mined_height = u32::try_from(raw_tx.height)
-                .ok()
-                .filter(|height| *height > 0)
-                .map(BlockHeight::from_u32);
             {
                 let _writes = wallet_scan_lock(data_file.as_ref())?.lock_owned().await;
-                decrypt_and_store_transaction(network, &mut db.data, &tx, mined_height)?;
+                decrypt_and_store_transaction(
+                    network,
+                    &mut db.data,
+                    &tx,
+                    mined_height_from_mempool_stream(raw_tx.height),
+                )?;
             }
 
             let mempool_range = Range {
@@ -1811,6 +1810,15 @@ async fn fetch_transaction(
     raw_tx
         .map(|raw_tx| parse_raw_transaction(params, chain_tip, raw_tx))
         .transpose()
+}
+
+/// `GetMempoolStream` reports only unconfirmed transactions.
+///
+/// The height field is not a mined height on this RPC. Lightwalletd and Zebra send 0,
+/// and the protocol comment also allows the latest block height. Neither value is a
+/// confirmation, so every transaction from this stream is stored as unmined.
+fn mined_height_from_mempool_stream(_raw_height: u64) -> Option<BlockHeight> {
+    None
 }
 
 fn parse_raw_transaction(
@@ -2771,6 +2779,13 @@ mod tests {
         let txs =
             get_transactions(&mut setup.db, &mut conn, &setup.network, None, None, None).unwrap();
         assert_eq!(txs.len(), 0);
+    }
+
+    /// Mempool-stream heights are observations, including a positive tip height.
+    #[test]
+    fn mempool_stream_transactions_are_stored_unmined() {
+        assert_eq!(mined_height_from_mempool_stream(0), None);
+        assert_eq!(mined_height_from_mempool_stream(2_500_000), None);
     }
 
     /// An unmined receipt stored with a NULL mined height can still be read from history.
