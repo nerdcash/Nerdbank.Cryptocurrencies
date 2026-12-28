@@ -215,6 +215,62 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void Create_ClearsIgnoredOptionalMetadataPreservingRevision2WhenRecognizedMetadataPresent()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expirationHeight = new byte[4];
+		BitUtilities.WriteLE(1_000_000u, expirationHeight);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0xc0, new byte[] { 0x01 }),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, expirationHeight),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(1_000_000u, decoded.Metadata.ExpirationHeight);
+		Assert.Equal(1, decoded.Receivers.Count);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, created.Metadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("zu1", created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(created.Address)).Revision);
+	}
+
+	[Test]
+	public void Create_PreservesRevision2WhenReplacingRecognizedMetadata()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expirationHeight = new byte[4];
+		BitUtilities.WriteLE(1_000_000u, expirationHeight);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, expirationHeight),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.False(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(1_000_000u, decoded.Metadata.ExpirationHeight);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.Equal(UnifiedEncodingMetadata.Default, created.Metadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("zu1", created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
 	public void WithMetadata_PreservesUnrecognizedReceiver()
 	{
 		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));
