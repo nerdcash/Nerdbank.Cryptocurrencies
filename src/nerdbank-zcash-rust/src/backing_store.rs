@@ -124,6 +124,7 @@ impl Db {
         let birthday =
             chain_state_birthday(client, birthday.saturating_sub(1), recover_until).await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_hd(name, seed, account_index, &birthday, None)?)
@@ -143,6 +144,7 @@ impl Db {
             .birthday_for_import(client, birthday, None, importing_spending)
             .await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_ufvk(name, ufvk, &birthday, purpose, key_source)?)
@@ -162,6 +164,7 @@ impl Db {
             .birthday_for_import(client, birthday, None, false)
             .await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_uivk(name, uivk, &birthday, key_source)?)

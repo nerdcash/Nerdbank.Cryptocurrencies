@@ -104,6 +104,7 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
     let unexpired_spend = unexpired_spend_condition(expiry_delta_sql);
     let shielded_creating = tx_unexpired_condition("tx", expiry_delta_sql);
     let transparent_creating = tx_mined_or_unexpired_condition("t");
+    let ephemeral = excluding_wallet_internal_ephemeral_outputs("txo", "addresses", "t", "a");
     format!(
         r#"
 	WITH params(account_id) AS (
@@ -129,18 +130,18 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 		IFNULL(tx.trust_status, 0) AS trust_status,
 		(SELECT MAX(tt.mined_height)
 		 FROM transparent_received_output_spends ros
-		 JOIN transparent_received_outputs tro
+		 LEFT OUTER JOIN transparent_received_outputs tro
 		   ON tro.id = ros.transparent_received_output_id
-		 JOIN transactions tt ON tt.id_tx = tro.transaction_id
-		 WHERE ros.transaction_id = tx.id_tx
-		   AND tro.account_id = (SELECT account_id FROM params)) AS max_shielding_input_height,
+		  AND tro.account_id = (SELECT account_id FROM params)
+		 LEFT OUTER JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx) AS max_shielding_input_height,
 		(SELECT MIN(IFNULL(tt.trust_status, 0))
 		 FROM transparent_received_output_spends ros
-		 JOIN transparent_received_outputs tro
+		 LEFT OUTER JOIN transparent_received_outputs tro
 		   ON tro.id = ros.transparent_received_output_id
-		 JOIN transactions tt ON tt.id_tx = tro.transaction_id
-		 WHERE ros.transaction_id = tx.id_tx
-		   AND tro.account_id = (SELECT account_id FROM params)) AS min_shielding_input_trust,
+		  AND tro.account_id = (SELECT account_id FROM params)
+		 LEFT OUTER JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx) AS min_shielding_input_trust,
 		coalesce(s.commitment_tree_position, o.commitment_tree_position, i.commitment_tree_position)
 			AS commitment_tree_position,
 		NULL AS coin_kind,
@@ -175,9 +176,12 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 		t.tx_index
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
+	INNER JOIN accounts a ON a.id = txo.account_id
+	LEFT OUTER JOIN addresses ON addresses.id = txo.address_id
 	LEFT OUTER JOIN transparent_received_output_spends j ON txo.id = j.transparent_received_output_id AND j.transaction_id IN (SELECT transaction_id FROM unexpired_spends)
-	WHERE account_id = (SELECT account_id FROM params) AND j.transaction_id IS NULL
+	WHERE txo.account_id = (SELECT account_id FROM params) AND j.transaction_id IS NULL
 	  AND ({transparent_creating})
+	  AND ({ephemeral})
 "#
     )
 }
@@ -192,6 +196,7 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str) -> String {
     let unexpired_spend = unexpired_spend_condition(expiry_delta_sql);
     let creating = tx_mined_or_unexpired_condition("t");
+    let ephemeral = excluding_wallet_internal_ephemeral_outputs("txo", "addresses", "t", "a");
     format!(
         r#"
 	SELECT
@@ -216,6 +221,7 @@ pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str
 	LEFT OUTER JOIN addresses ON addresses.id = txo.address_id
 	WHERE a.uuid = :account_uuid
 	  AND ({creating})
+	  AND ({ephemeral})
 	  AND txo.id NOT IN (
 		SELECT spent.transparent_received_output_id
 		FROM transparent_received_output_spends spent
@@ -266,6 +272,26 @@ fn tx_unexpired_condition(tx: &str, expiry_delta_sql: &str) -> String {
 			{tx}.expiry_height IS NULL
 			AND {tx}.min_observed_height + {expiry_delta_sql} >= :target_height
 		)
+	"#
+    )
+}
+
+/// Excludes wallet-created ephemeral outputs that the backend treats as likely spent.
+fn excluding_wallet_internal_ephemeral_outputs(
+    transparent_received_outputs: &str,
+    addresses: &str,
+    tx: &str,
+    accounts: &str,
+) -> String {
+    format!(
+        r#"
+		{addresses}.key_scope != 2
+		OR {tx}.id_tx NOT IN (
+			SELECT transaction_id
+			FROM v_received_output_spends
+			WHERE v_received_output_spends.account_id = {accounts}.id
+		)
+		OR {transparent_received_outputs}.max_observed_unspent_height > {tx}.expiry_height
 	"#
     )
 }
