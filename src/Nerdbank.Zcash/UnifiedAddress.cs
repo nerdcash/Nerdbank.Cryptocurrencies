@@ -201,19 +201,25 @@ public abstract class UnifiedAddress : ZcashAddress
 		Requires.Argument(receivers.Count > 0, nameof(receivers), "Cannot create a unified address with no receivers.");
 		Requires.NotNull(metadata);
 
-		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress && existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision)
+		if (receivers.Count == 1 && receivers.Single() is UnifiedAddress existingUnifiedAddress)
 		{
-			if (!existingUnifiedAddress.HasIgnoredMetadata)
+			if (existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.Revision >= minimumRevision && !existingUnifiedAddress.HasIgnoredMetadata)
 			{
 				// If the only receiver is a UA that already satisfies the requested revision, just return it.
 				return existingUnifiedAddress;
 			}
 
-			if (!IsRawReceiverAddress(existingUnifiedAddress))
+			if (existingUnifiedAddress.Metadata == metadata && existingUnifiedAddress.HasIgnoredMetadata && !IsRawReceiverAddress(existingUnifiedAddress))
 			{
 				// A compound address cannot be re-encoded as a raw receiver. Clear ignored metadata through WithMetadata.
 				return existingUnifiedAddress.WithMetadata(metadata);
 			}
+
+			// Re-encoding a single-receiver address must keep that address's revision,
+			// even when the requested metadata differs from the original.
+			// Falling through with the caller's minimum revision would otherwise clear
+			// metadata and downgrade a Revision 2 encoding to Revision 0.
+			minimumRevision = Math.Max(minimumRevision, existingUnifiedAddress.Revision);
 		}
 
 		bool hasShieldedAddress = false;

@@ -162,6 +162,9 @@ public class UnifiedAddressTests : TestBase
 		Assert.NotEqual(address, cleared.Address);
 		Assert.False(cleared.HasIgnoredMetadata);
 		Assert.Equal(UnifiedEncodingMetadata.Default, cleared.Metadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(2, cleared.Revision);
+		Assert.StartsWith("zu1", cleared.Address);
 		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), cleared.GetPoolReceiver<OrchardReceiver>());
 
 		UnifiedAddress redecoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(cleared.Address));
@@ -192,6 +195,79 @@ public class UnifiedAddressTests : TestBase
 		Assert.NotEqual(address, created.Address);
 		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
 		Assert.Equal(decoded.GetPoolReceiver<SaplingReceiver>(), created.GetPoolReceiver<SaplingReceiver>());
+	}
+
+	[Test]
+	public void Create_ClearsIgnoredOptionalMetadataPreservingRevision2()
+	{
+		const string address = "zu1d4k4xwl46nv5n004k7fh3qplc83xeyzrwn2cn682ndcdu6vhfepes5nsk0kxdn0xuluj5n5zdr5et6s36sjtmk6fej6gchqf6aqf4fqam3f9c";
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(1, decoded.Receivers.Count);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("zu1", created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(created.Address)).Revision);
+	}
+
+	[Test]
+	public void Create_ClearsIgnoredOptionalMetadataPreservingRevision2WhenRecognizedMetadataPresent()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expirationHeight = new byte[4];
+		BitUtilities.WriteLE(1_000_000u, expirationHeight);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0xc0, new byte[] { 0x01 }),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, expirationHeight),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(1_000_000u, decoded.Metadata.ExpirationHeight);
+		Assert.Equal(1, decoded.Receivers.Count);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, created.Metadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("zu1", created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(created.Address)).Revision);
+	}
+
+	[Test]
+	public void Create_PreservesRevision2WhenReplacingRecognizedMetadata()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expirationHeight = new byte[4];
+		BitUtilities.WriteLE(1_000_000u, expirationHeight);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(UnifiedTypeCodes.ExpirationByBlockHeightTypeCode, expirationHeight),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.False(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Revision);
+		Assert.Equal(1_000_000u, decoded.Metadata.ExpirationHeight);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.Equal(UnifiedEncodingMetadata.Default, created.Metadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("zu1", created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
 	}
 
 	[Test]
