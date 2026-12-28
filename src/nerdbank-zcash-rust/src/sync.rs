@@ -1726,14 +1726,14 @@ async fn watch_mempool<P: AsRef<Path>>(
     while let Some(raw_tx) = response.message().await? {
         if progress.is_some() {
             let tx = Transaction::read(raw_tx.data.reader(), BranchId::Sapling)?;
-            decrypt_and_store_transaction(
-                network,
-                &mut db.data,
-                &tx,
-                Some((raw_tx.height as u32).into()),
-            )?;
+            // Lightwalletd reports mempool transactions with height 0. Store those as unmined
+            // so balances do not treat the observation as a confirmation.
+            let mined_height = u32::try_from(raw_tx.height)
+                .ok()
+                .filter(|height| *height > 0)
+                .map(BlockHeight::from_u32);
+            decrypt_and_store_transaction(network, &mut db.data, &tx, mined_height)?;
 
-            // The sql table records mempool transactions with a mined height of 0.
             let mempool_range = Range {
                 start: BlockHeight::from_u32(0),
                 end: BlockHeight::from_u32(0),

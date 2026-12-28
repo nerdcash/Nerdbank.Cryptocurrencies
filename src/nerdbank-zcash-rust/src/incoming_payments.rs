@@ -1046,6 +1046,8 @@ mod tests {
              INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 150, 10);
              INSERT INTO sapling_tree_checkpoints (checkpoint_id) VALUES (100);
              INSERT INTO orchard_tree_checkpoints (checkpoint_id) VALUES (100);
+             INSERT INTO ironwood_tree_checkpoints (checkpoint_id) VALUES (100);
+             UPDATE ironwood_received_notes SET witness_settled_height = 100;
              INSERT INTO transactions (id_tx, txid, expiry_height, min_observed_height)
              VALUES (2, randomblob(32), 149, 100);
              INSERT INTO ironwood_received_note_spends (ironwood_received_note_id, transaction_id) VALUES (1, 2), (2, 2);"
