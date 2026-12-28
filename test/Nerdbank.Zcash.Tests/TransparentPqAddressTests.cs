@@ -425,8 +425,15 @@ public class TransparentPqAddressTests : TestBase
 		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
 		Assert.NotEqual(address, cleared.Address);
 		Assert.False(cleared.HasIgnoredMetadata);
+		Assert.Equal(2, cleared.Revision);
 		Assert.StartsWith("tu1", cleared.Address);
 		Assert.Equal(receiver, cleared.GetPoolReceiver<TransparentPqReceiver>());
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.Equal(2, created.Revision);
+		Assert.StartsWith("tu1", created.Address);
+		Assert.Equal(receiver, created.GetPoolReceiver<TransparentPqReceiver>());
 
 		UnifiedAddress redecoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(cleared.Address));
 		Assert.False(redecoded.HasIgnoredMetadata);

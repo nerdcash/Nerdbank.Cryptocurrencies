@@ -161,8 +161,10 @@ internal static class UnifiedEncoding
 		}
 
 		// The unified encoding stores the HRP in a 16-byte padding field, so a longer tag cannot be valid.
-		// Reject it before allocating the tag buffer from the last Bech32 separator.
-		if (length.Value.Tag > PaddingLength)
+		// Character count alone is not enough: a non-ASCII HRP can fit in 16 characters and still exceed 16 UTF-8 bytes.
+		// Reject either case before allocating the tag buffer or writing the padding.
+		if (length.Value.Tag > PaddingLength
+			|| Encoding.UTF8.GetByteCount(encoding[..length.Value.Tag]) > PaddingLength)
 		{
 			errorCode = DecodeError.UnrecognizedHRP;
 			errorMessage = Strings.UnrecognizedAddress;

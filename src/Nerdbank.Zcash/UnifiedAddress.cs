@@ -214,6 +214,11 @@ public abstract class UnifiedAddress : ZcashAddress
 				// A compound address cannot be re-encoded as a raw receiver. Clear ignored metadata through WithMetadata.
 				return existingUnifiedAddress.WithMetadata(metadata);
 			}
+
+			// Re-encoding a single-receiver address must keep that address's revision.
+			// Falling through with the caller's minimum revision would otherwise clear ignored
+			// metadata and downgrade a Revision 2 encoding to Revision 0.
+			minimumRevision = Math.Max(minimumRevision, existingUnifiedAddress.Revision);
 		}
 
 		bool hasShieldedAddress = false;
