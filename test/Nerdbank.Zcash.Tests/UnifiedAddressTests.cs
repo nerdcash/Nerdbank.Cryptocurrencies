@@ -128,7 +128,7 @@ public class UnifiedAddressTests : TestBase
 		Assert.Equal(ZcashNetwork.TestNet, withUnknownReceiver.Network);
 		Assert.Equal(metadata, updated.Metadata);
 		Assert.Equal(2, updated.Revision);
-		Assert.StartsWith("zutest1", updated.Address);
+		Assert.StartsWith("tutest1", updated.Address);
 		Assert.Equal(withUnknownReceiver.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
 		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
 	}
@@ -145,7 +145,7 @@ public class UnifiedAddressTests : TestBase
 		Assert.True(encoded.Length > 1_500_000);
 		Assert.Equal(metadata, updated.Metadata);
 		Assert.Equal(2, updated.Revision);
-		Assert.StartsWith("zu1", updated.Address);
+		Assert.StartsWith("tu1", updated.Address);
 		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
 		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(updated));
 	}
@@ -207,6 +207,49 @@ public class UnifiedAddressTests : TestBase
 		Assert.Equal(withUnknownReceiver.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
 		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
 		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(updated, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision2ZuWithUnknownReceiver()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0x05, new byte[32]),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(2, decoded.Revision);
+		Assert.StartsWith("zu1", decoded.Address);
+		Assert.True(decoded.HasUnrecognizedReceiver);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), decoded.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
+	public void WithMetadata_UsesTuPrefixForUnknownReceivers()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0x05, new byte[32]),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = decoded.WithMetadata(metadata);
+
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.True(updated.HasUnrecognizedReceiver);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(updated));
 	}
 
 	[Test]

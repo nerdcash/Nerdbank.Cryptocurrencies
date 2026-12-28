@@ -578,12 +578,14 @@ public abstract class UnifiedAddress : ZcashAddress
 
 		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
 		bool hasTransparentReceiver = false;
+		bool hasUnrecognizedReceiver = false;
 		foreach (UnifiedEncoding.UnknownElement element in elements)
 		{
 			if (!IsMetadataTypeCode(element.UnifiedTypeCode))
 			{
 				items.Add((element.UnifiedTypeCode, element.Content));
 				hasTransparentReceiver |= element.UnifiedTypeCode is UnifiedTypeCodes.TransparentP2PKH or UnifiedTypeCodes.TransparentP2SH or UnifiedTypeCodes.TransparentPqP2SH;
+				hasUnrecognizedReceiver |= !IsRecognizedReceiverTypeCode(element.UnifiedTypeCode);
 			}
 		}
 
@@ -611,9 +613,17 @@ public abstract class UnifiedAddress : ZcashAddress
 			revision = 2;
 		}
 
+		// ZIP-316 producers must not emit `zu` for items whose on-chain privacy cannot be verified.
+		// An unrecognized receiver may later prove transparent, so Revision 2 outputs on this path use `tu`.
+		// Consumers still accept `zu` addresses that carry unrecognized receivers.
+		bool requiresTransparentIncludingPrefix = hasTransparentReceiver || hasUnrecognizedReceiver;
 		if (revision != address.Revision)
 		{
-			humanReadablePart = GetHumanReadablePart(address.Network, revision, hasTransparentReceiver);
+			humanReadablePart = GetHumanReadablePart(address.Network, revision, requiresTransparentIncludingPrefix);
+		}
+		else if (revision == 2 && hasUnrecognizedReceiver)
+		{
+			humanReadablePart = GetHumanReadablePart(address.Network, revision, true);
 		}
 
 		string reencoded = UnifiedEncoding.EncodeItems(humanReadablePart, items);
@@ -645,6 +655,15 @@ public abstract class UnifiedAddress : ZcashAddress
 	{
 		return typeCode >= UnifiedTypeCodes.MetadataTypeCodeRange.Start.Value
 			&& typeCode <= UnifiedTypeCodes.MustUnderstandTypeCodeEnd;
+	}
+
+	private static bool IsRecognizedReceiverTypeCode(uint typeCode)
+	{
+		return typeCode is UnifiedTypeCodes.TransparentP2PKH
+			or UnifiedTypeCodes.TransparentP2SH
+			or UnifiedTypeCodes.Sapling
+			or UnifiedTypeCodes.Orchard
+			or UnifiedTypeCodes.TransparentPqP2SH;
 	}
 
 	/// <summary>
