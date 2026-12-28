@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, named_params};
 use std::{
     borrow::Borrow,
     collections::{BTreeSet, HashMap},
-    future::Future,
     ops::Range,
     path::Path,
     sync::Arc,
@@ -55,7 +54,7 @@ use zcash_protocol::{
 };
 
 use crate::{
-    backing_store::{Db, WalletRng, hold_wallet_write_lock, wallet_scan_lock},
+    backing_store::{Db, WalletRng, wallet_scan_lock},
     block_source::BlockCacheError,
     blockrange::BlockRange,
     error::Error,
@@ -163,7 +162,7 @@ async fn sync_scoped<P: AsRef<Path>>(
     if view_only {
         info!("View-only wallet; skipping note commitment subtree roots");
     } else {
-        update_subtree_roots(&mut client.clone(), &mut db.data, &state.timing).await?;
+        update_subtree_roots(&mut client.clone(), &mut db.data, &db.path, &state.timing).await?;
     }
 
     let mut status = SyncUpdateData {
@@ -293,14 +292,18 @@ async fn sync_scoped<P: AsRef<Path>>(
                 }
             });
 
-            apply_in_order_bounded(fetches, RPC_CONCURRENCY, |fetched| {
+            let mut incoming =
+                std::pin::pin!(stream::iter(fetches).buffered(RPC_CONCURRENCY.max(1)));
+            while let Some(fetched) = incoming.next().await {
+                let fetched = fetched?;
                 let txids = store_transparent_transactions(
                     &mut db,
                     &state.network,
                     &fetched.address,
                     &fetched.range,
                     fetched.raw_transactions,
-                )?;
+                )
+                .await?;
                 if !txids.is_empty() {
                     taddrs[fetched.index].used = true;
                     report_new_transactions(
@@ -312,9 +315,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                         state.network,
                     )?;
                 }
-                Ok(())
-            })
-            .await?;
+            }
 
             if let Some(error) = height_error {
                 return Err(error);
@@ -878,13 +879,14 @@ async fn download_full_shielded_transactions<P: AsRef<Path> + Clone>(
 
     // Fetches overlap. Decrypt-and-store stays in txid order so a failure still leaves the
     // same prefix of transactions that a sequential loop would have committed.
-    apply_in_order_bounded(fetches, RPC_CONCURRENCY, |(_txid, tx, height)| {
-        let write_lock = wallet_scan_lock(&db.path)?;
-        let _writes = hold_wallet_write_lock(&write_lock);
-        decrypt_and_store_transaction(&network, &mut db.data, &tx, Some(height))?;
-        Ok(())
-    })
-    .await?;
+    {
+        let mut incoming = std::pin::pin!(stream::iter(fetches).buffered(RPC_CONCURRENCY.max(1)));
+        while let Some(item) = incoming.next().await {
+            let (_txid, tx, height) = item?;
+            let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
+            decrypt_and_store_transaction(&network, &mut db.data, &tx, Some(height))?;
+        }
+    }
 
     Ok(txids)
 }
@@ -915,6 +917,7 @@ async fn download_subtree_roots<H: HashSer + Send>(
 async fn update_subtree_roots<P: Parameters>(
     client: &mut CompactTxStreamerClient<Channel>,
     db_data: &mut WalletDb<rusqlite::Connection, P, SystemClock, WalletRng>,
+    wallet_path: &Path,
     timing: &SyncTiming,
 ) -> Result<(), anyhow::Error> {
     // Subtree roots are a contiguous prefix from index 0. Scan ranges run chain-tip before
@@ -927,6 +930,10 @@ async fn update_subtree_roots<P: Parameters>(
             .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_sapling_subtree_roots(0, &sapling_roots)
             .map_err(|e| {
@@ -942,6 +949,10 @@ async fn update_subtree_roots<P: Parameters>(
     .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_orchard_subtree_roots(0, &orchard_roots)
             .map_err(|e| {
@@ -957,6 +968,10 @@ async fn update_subtree_roots<P: Parameters>(
     .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_ironwood_subtree_roots(0, &ironwood_roots)
             .map_err(|e| {
@@ -1064,15 +1079,14 @@ async fn fetch_transparent_transactions(
     Ok(transactions)
 }
 
-fn store_transparent_transactions(
+async fn store_transparent_transactions(
     db: &mut Db,
     network: &Network,
     address: &TransparentAddress,
     range: &BlockRange,
     raw_transactions: Vec<RawTransaction>,
 ) -> Result<Vec<TxId>, Error> {
-    let write_lock = wallet_scan_lock(&db.path)?;
-    let _writes = hold_wallet_write_lock(&write_lock);
+    let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
     let mut txids = Vec::new();
     for rawtx in raw_transactions {
         let height = BlockHeight::from_u32(rawtx.height as u32);
@@ -1114,13 +1128,14 @@ fn store_transparent_transactions(
 ///
 /// The first error is returned after every earlier success has been applied. Later futures are
 /// dropped, which cancels in-flight lightwalletd reads. A concurrency of 0 runs one at a time.
+#[cfg(test)]
 async fn apply_in_order_bounded<T, E, Fut>(
     jobs: impl IntoIterator<Item = Fut>,
     concurrency: usize,
     mut apply: impl FnMut(T) -> Result<(), E>,
 ) -> Result<(), E>
 where
-    Fut: Future<Output = Result<T, E>>,
+    Fut: std::future::Future<Output = Result<T, E>>,
 {
     let mut incoming = std::pin::pin!(stream::iter(jobs).buffered(concurrency.max(1)));
     while let Some(item) = incoming.next().await {
@@ -1642,7 +1657,7 @@ async fn ensure_tree_maintenance(
     let maintains_trees = db.data.maintains_note_commitment_trees()?;
     if maintains_trees && state.view_only {
         info!("A spending account is in the wallet; loading note commitment subtree roots");
-        update_subtree_roots(client, &mut db.data, &state.timing).await?;
+        update_subtree_roots(client, &mut db.data, &db.path, &state.timing).await?;
     }
     state.view_only = !maintains_trees;
     Ok(())
@@ -1743,8 +1758,10 @@ async fn watch_mempool<P: AsRef<Path>>(
                 .ok()
                 .filter(|height| *height > 0)
                 .map(BlockHeight::from_u32);
-            let _writes = wallet_scan_lock(data_file.as_ref())?.lock_owned().await;
-            decrypt_and_store_transaction(network, &mut db.data, &tx, mined_height)?;
+            {
+                let _writes = wallet_scan_lock(data_file.as_ref())?.lock_owned().await;
+                decrypt_and_store_transaction(network, &mut db.data, &tx, mined_height)?;
+            }
 
             let mempool_range = Range {
                 start: BlockHeight::from_u32(0),
@@ -2660,9 +2677,14 @@ mod tests {
             // Reusing the testnet wallet would make the mainnet root insert conflict.
             let data_file = testdir::testdir!().join(format!("{label}.sqlite"));
             let mut db = Db::init(&data_file, network).unwrap();
-            update_subtree_roots(&mut client, &mut db.data, &SyncTiming::disabled())
-                .await
-                .unwrap();
+            update_subtree_roots(
+                &mut client,
+                &mut db.data,
+                &data_file,
+                &SyncTiming::disabled(),
+            )
+            .await
+            .unwrap();
 
             assert_contiguous_from_zero(&data_file, "sapling_tree_shards");
             assert_contiguous_from_zero(&data_file, "orchard_tree_shards");

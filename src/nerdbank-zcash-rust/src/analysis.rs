@@ -144,7 +144,16 @@ pub fn get_user_balances(
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     // Older mempool rows stored height 0. The backend treats that height as mined, so clear
     // it before either the local query or the library overlay reads the wallet.
-    clear_legacy_mempool_heights(&conn)?;
+    // Height 0 is the legacy mempool marker. Clear it only while this read holds the
+    // wallet lock, and only when such a row exists, so an ordinary load stays read-only.
+    let has_legacy_mempool_height: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transactions WHERE mined_height = 0)",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_legacy_mempool_height {
+        clear_legacy_mempool_heights(&conn)?;
+    }
     let snapshot = conn.transaction()?;
     let fee_height = BlockHeight::from_u32(query_target_height(&snapshot)?);
     let marginal_fee: u64 = FeeRule::standard()
@@ -154,8 +163,6 @@ pub fn get_user_balances(
     let mut balances = UserBalances::default();
     let mut confirmed_shielded_notes = Vec::new();
     let mut transparent_confirmed_income = 0u64;
-    let mut transparent_confirmed_dust = 0u64;
-    let mut transparent_unconfirmed_dust = 0u64;
     let trusted_height =
         u32::from(fee_height).saturating_sub(u32::from(confirmations_policy.trusted()));
     // View-only shielded notes are reported from `viewed_value`. The legacy note query
@@ -255,11 +262,6 @@ pub fn get_user_balances(
             if is_dust {
                 if mined_height.is_some() {
                     balances.dust += value;
-                    if !is_shielded {
-                        transparent_confirmed_dust += value;
-                    }
-                } else if !is_shielded {
-                    transparent_unconfirmed_dust += value;
                 }
             } else {
                 // Change keeps a spending fee while it is waiting to become spendable.
@@ -330,23 +332,28 @@ pub fn get_user_balances(
     // replaces dust with the library uneconomic total. Rebuild each confirmed shielded note
     // into the bucket that matches its own spendability, and restore transparent value that
     // the library groups above the uneconomic cutoff.
-    if let Some(account_balance) = overlaid_library_balance
-        && !view_only
-    {
+    if overlaid_library_balance.is_some() && !view_only {
         place_confirmed_shielded_notes(&mut balances, &confirmed_shielded_notes, trusted_height);
-        restore_grouped_transparent_value(
-            &mut balances,
-            &account_balance,
-            transparent_confirmed_income,
-            transparent_confirmed_dust,
-            transparent_unconfirmed_dust,
-        );
+        // The local pass records only transparent outputs that are individually above the
+        // fee. Legacy outputs the backend groups above that fee return to immature income.
+        let grouped_income = confirmed_transparent_grouped_income(
+            &snapshot,
+            network,
+            account_uuid,
+            confirmations_policy,
+            marginal_fee,
+            u32::from(fee_height),
+        )?;
+        if grouped_income > transparent_confirmed_income {
+            balances.immature_income += grouped_income - transparent_confirmed_income;
+        }
     }
     if view_only {
         add_view_only_transparent_outputs(
             &snapshot,
             config.network.into(),
             account_uuid,
+            confirmations_policy,
             marginal_fee,
             u32::from(fee_height),
             &mut balances,
@@ -395,39 +402,6 @@ fn place_confirmed_shielded_notes(
         } else {
             balances.immature_income += note.value;
         }
-    }
-}
-
-/// Restores confirmed transparent value that per-output dust classification hid.
-///
-/// The backend marks legacy transparent outputs uneconomic from their grouped sum. Two
-/// outputs that are each equal to the marginal fee can therefore be economic together.
-/// The overlay replaces `dust` with the library total, so any confirmed transparent value
-/// missing from both `immature_income` and that grouped dust returns to `immature_income`.
-fn restore_grouped_transparent_value(
-    balances: &mut UserBalances,
-    account_balance: &AccountBalance,
-    transparent_confirmed_income: u64,
-    transparent_confirmed_dust: u64,
-    transparent_unconfirmed_dust: u64,
-) {
-    let library_transparent_dust = (account_balance
-        .unshielded_regular_balance()
-        .uneconomic_value()
-        + account_balance
-            .unshielded_coinbase_balance()
-            .uneconomic_value()
-        + account_balance.pq_balance().uneconomic_value())
-    .expect("transparent dust cannot overflow MAX_MONEY")
-    .into_u64();
-    // The library uneconomic total includes unconfirmed dust. That amount is not part of
-    // the confirmed transparent value this restoration puts back.
-    let library_confirmed_dust =
-        library_transparent_dust.saturating_sub(transparent_unconfirmed_dust);
-    let confirmed = transparent_confirmed_income + transparent_confirmed_dust;
-    let accounted = transparent_confirmed_income + library_confirmed_dust;
-    if confirmed > accounted {
-        balances.immature_income += confirmed - accounted;
     }
 }
 
@@ -598,6 +572,136 @@ fn note_spendable_at_anchor(
     Ok(!gap)
 }
 
+/// One unspent transparent output and the facts the backend uses to group it.
+struct TransparentBalanceOutput {
+    mined_height: Option<u32>,
+    value: u64,
+    lock_expiry_height: Option<u32>,
+    coin_kind: i64,
+    is_coinbase: bool,
+    is_mature: bool,
+    payment_confirmations_met: bool,
+    is_change: bool,
+}
+
+/// Legacy outputs share a balance group when these backend facts match.
+type TransparentBalanceGroup = (Option<u32>, i64, bool, bool, bool, bool);
+
+fn load_transparent_balance_outputs(
+    conn: &Connection,
+    network: Network,
+    account_uuid: &AccountUuid,
+    confirmations_policy: ConfirmationsPolicy,
+    target_height: u32,
+) -> Result<Vec<TransparentBalanceOutput>, Error> {
+    let sql = get_unspent_transparent_by_mined_height_sql(&expiry_delta_sql(&network));
+    let mut query = conn.prepare(&sql)?;
+    let mut rows = query.query(named_params! {
+        ":account_uuid": account_uuid.expose_uuid(),
+        ":target_height": target_height,
+    })?;
+    let mut outputs = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mined_height: Option<u32> = row.get(0)?;
+        let value = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| {
+            Error::InvalidArgument("Transparent output value is negative.".to_string())
+        })?;
+        let key_scope: Option<i64> = row.get(7)?;
+        let sent_by_wallet_to_self: bool = row.get(8)?;
+        let is_change = key_scope == Some(1) || sent_by_wallet_to_self;
+        let scope = match key_scope {
+            Some(0) => Some(Scope::External),
+            Some(1) => Some(Scope::Internal),
+            _ => None,
+        };
+        let payment_confirmations_met = confirmations_policy.confirmations_until_spendable(
+            TargetHeight::from(BlockHeight::from_u32(target_height)),
+            SpendPurpose::Payment,
+            PoolType::Transparent,
+            scope,
+            mined_height.map(BlockHeight::from_u32),
+            row.get::<_, i64>(6)? != 0,
+            sent_by_wallet_to_self,
+            None,
+            false,
+        ) == 0;
+        outputs.push(TransparentBalanceOutput {
+            mined_height,
+            value,
+            lock_expiry_height: row.get(2)?,
+            coin_kind: row.get(3)?,
+            is_coinbase: row.get(4)?,
+            is_mature: row.get(5)?,
+            payment_confirmations_met,
+            is_change,
+        });
+    }
+    Ok(outputs)
+}
+
+fn transparent_group_key(output: &TransparentBalanceOutput) -> TransparentBalanceGroup {
+    (
+        output.lock_expiry_height,
+        output.coin_kind,
+        output.is_coinbase,
+        output.is_mature,
+        output.payment_confirmations_met,
+        output.is_change,
+    )
+}
+
+fn legacy_group_totals(
+    outputs: &[TransparentBalanceOutput],
+) -> HashMap<TransparentBalanceGroup, u64> {
+    let mut groups = HashMap::new();
+    for output in outputs {
+        if output.coin_kind == 1 {
+            continue;
+        }
+        *groups.entry(transparent_group_key(output)).or_insert(0) += output.value;
+    }
+    groups
+}
+
+/// Confirmed transparent value that the backend treats as economic.
+///
+/// Legacy outputs use the grouped sum, including unconfirmed outputs that share the group.
+/// Post-quantum coins use their own value.
+fn confirmed_transparent_grouped_income(
+    conn: &Connection,
+    network: Network,
+    account_uuid: &AccountUuid,
+    confirmations_policy: ConfirmationsPolicy,
+    marginal_fee: u64,
+    target_height: u32,
+) -> Result<u64, Error> {
+    let outputs = load_transparent_balance_outputs(
+        conn,
+        network,
+        account_uuid,
+        confirmations_policy,
+        target_height,
+    )?;
+    let groups = legacy_group_totals(&outputs);
+    let mut income = 0u64;
+    for output in &outputs {
+        if output.mined_height.is_none() {
+            continue;
+        }
+        let economic = if output.coin_kind == 1 {
+            output.value > marginal_fee
+        } else {
+            groups
+                .get(&transparent_group_key(output))
+                .is_some_and(|total| *total > marginal_fee)
+        };
+        if economic {
+            income += output.value;
+        }
+    }
+    Ok(income)
+}
+
 /// Classifies unspent transparent outputs without a shielded anchor.
 ///
 /// Mined outputs, including those still waiting for confirmations or coinbase maturity, count
@@ -607,54 +711,36 @@ fn add_view_only_transparent_outputs(
     conn: &Connection,
     network: Network,
     account_uuid: &AccountUuid,
+    confirmations_policy: ConfirmationsPolicy,
     marginal_fee: u64,
     target_height: u32,
     balances: &mut UserBalances,
 ) -> Result<(), Error> {
-    let sql = get_unspent_transparent_by_mined_height_sql(&expiry_delta_sql(&network));
-    let mut query = conn.prepare(&sql)?;
-    let mut rows = query.query(named_params! {
-        ":account_uuid": account_uuid.expose_uuid(),
-        ":target_height": target_height,
-    })?;
-    let mut confirmed_groups: HashMap<(Option<u32>, i64, bool, bool, i64), u64> = HashMap::new();
-    let mut confirmed_pq = Vec::new();
-    while let Some(row) = rows.next()? {
-        let mined_height: Option<u32> = row.get(0)?;
-        let value = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| {
-            Error::InvalidArgument("Transparent output value is negative.".to_string())
-        })?;
-        if mined_height.is_none() {
-            note_transparent_output(balances, mined_height, value, marginal_fee);
-            continue;
-        }
-        let lock_expiry_height: Option<u32> = row.get(2)?;
-        let coin_kind: i64 = row.get(3)?;
-        let is_coinbase: bool = row.get(4)?;
-        let is_mature: bool = row.get(5)?;
-        let trust_status: i64 = row.get(6)?;
-        if coin_kind == 1 {
-            confirmed_pq.push(value);
+    let outputs = load_transparent_balance_outputs(
+        conn,
+        network,
+        account_uuid,
+        confirmations_policy,
+        target_height,
+    )?;
+    let groups = legacy_group_totals(&outputs);
+    for output in outputs {
+        let economic = if output.coin_kind == 1 {
+            output.value > marginal_fee
         } else {
-            *confirmed_groups
-                .entry((
-                    lock_expiry_height,
-                    coin_kind,
-                    is_coinbase,
-                    is_mature,
-                    trust_status,
-                ))
-                .or_insert(0) += value;
-        }
-    }
-    for value in confirmed_pq {
-        note_transparent_output(balances, Some(0), value, marginal_fee);
-    }
-    for value in confirmed_groups.into_values() {
-        if value <= marginal_fee {
-            balances.dust += value;
+            groups
+                .get(&transparent_group_key(&output))
+                .is_some_and(|total| *total > marginal_fee)
+        };
+        if output.mined_height.is_none() {
+            balances.incoming += output.value;
+            if !economic {
+                balances.incoming_dust += output.value;
+            }
+        } else if economic {
+            balances.immature_income += output.value;
         } else {
-            balances.immature_income += value;
+            balances.dust += output.value;
         }
     }
     Ok(())
@@ -711,6 +797,7 @@ pub(crate) fn expiry_delta_sql(network: &Network) -> String {
 }
 
 /// Adds one transparent output to the user-facing buckets.
+#[cfg(test)]
 fn note_transparent_output(
     balances: &mut UserBalances,
     mined_height: Option<u32>,
@@ -1502,6 +1589,7 @@ mod tests {
             &conn,
             network,
             &account.id(),
+            ConfirmationsPolicy::default(),
             10_000,
             100,
             &mut balances,
@@ -2296,5 +2384,195 @@ mod tests {
         .unwrap();
         assert_eq!(balances.spendable, 0);
         assert_eq!(balances.immature_change, 25_000_000);
+    }
+
+    /// Confirmed outputs that have not reached the same confirmation depth stay in separate
+    /// legacy groups, so two marginal-fee receipts are dust until each group is economic.
+    #[test]
+    fn view_only_transparent_balance_separates_confirmation_groups() {
+        use zcash_client_backend::data_api::{
+            Account as _, AccountBirthday, AccountPurpose, WalletWrite,
+        };
+        use zcash_client_backend::keys::UnifiedSpendingKey;
+        use zcash_primitives::block::BlockHash;
+        use zcash_protocol::consensus::BlockHeight;
+
+        use super::Db;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let mut db = Db::init(wallet_dir.join("wallet.sqlite"), network).unwrap();
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let ufvk = UnifiedSpendingKey::from_seed(&network, &[0x67; 32], zip32::AccountId::ZERO)
+            .unwrap()
+            .to_unified_full_viewing_key();
+        let account = db
+            .data
+            .import_account_ufvk("view", &ufvk, &birthday, AccountPurpose::ViewOnly, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 300, 10)",
+            [],
+        )
+        .unwrap();
+        let marginal_fee: u64 = FeeRule::standard()
+            .marginal_fee(&network, BlockHeight::from_u32(300))
+            .into();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (address_id, address): (i64, String) = conn
+            .query_row(
+                "SELECT id, address FROM addresses WHERE account_id = ?1 LIMIT 1",
+                [account_row],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        for (txid_byte, mined_height) in [(0x81u8, 205u32), (0x82, 299)] {
+            let tx_id: i64 = conn
+                .query_row(
+                    "INSERT INTO transactions (txid, mined_height, min_observed_height, trust_status)
+                     VALUES (?1, ?2, ?2, 0) RETURNING id_tx",
+                    (vec![txid_byte; 32], mined_height),
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO transparent_received_outputs
+                    (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+                 VALUES (?1, 0, ?2, ?3, X'51', ?4, ?5)",
+                (
+                    tx_id,
+                    account_row,
+                    &address,
+                    marginal_fee as i64,
+                    address_id,
+                ),
+            )
+            .unwrap();
+        }
+
+        let mut balances = UserBalances::default();
+        add_view_only_transparent_outputs(
+            &conn,
+            network,
+            &account.id(),
+            ConfirmationsPolicy::default(),
+            marginal_fee,
+            300,
+            &mut balances,
+        )
+        .unwrap();
+        assert_eq!(balances.immature_income, 0);
+        assert_eq!(balances.dust, 2 * marginal_fee);
+    }
+
+    /// Confirmed dust stays dust when unconfirmed outputs are individually at the fee but
+    /// economic only as a group.
+    #[test]
+    fn spending_balance_keeps_confirmed_dust_beside_grouped_unconfirmed_outputs() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10)",
+            [],
+        )
+        .unwrap();
+        let marginal_fee: u64 = FeeRule::standard()
+            .marginal_fee(&network, BlockHeight::from_u32(100))
+            .into();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (address_id, address): (i64, String) = conn
+            .query_row(
+                "SELECT id, address FROM addresses WHERE account_id = ?1 LIMIT 1",
+                [account_row],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let confirmed_tx: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, mined_height, min_observed_height)
+                 VALUES (?1, 10, 10) RETURNING id_tx",
+                [vec![0x83; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transparent_received_outputs
+                (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+             VALUES (?1, 0, ?2, ?3, X'51', 2000, ?4)",
+            (confirmed_tx, account_row, &address, address_id),
+        )
+        .unwrap();
+        for (index, txid_byte) in [0x84u8, 0x85].into_iter().enumerate() {
+            let unconfirmed_tx: i64 = conn
+                .query_row(
+                    "INSERT INTO transactions (txid, expiry_height, min_observed_height)
+                     VALUES (?1, 200, 90) RETURNING id_tx",
+                    [vec![txid_byte; 32]],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO transparent_received_outputs
+                    (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+                 VALUES (?1, ?2, ?3, ?4, X'51', ?5, ?6)",
+                (
+                    unconfirmed_tx,
+                    index as i64,
+                    account_row,
+                    &address,
+                    marginal_fee as i64,
+                    address_id,
+                ),
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.immature_income, 0);
+        assert_eq!(balances.dust, 2000);
+        assert_eq!(balances.incoming, 2 * marginal_fee);
     }
 }

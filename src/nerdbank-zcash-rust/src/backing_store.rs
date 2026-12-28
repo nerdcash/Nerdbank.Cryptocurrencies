@@ -52,7 +52,10 @@ pub(crate) fn wallet_scan_lock(path: &Path) -> Result<Arc<Mutex<()>>, Error> {
         .clone())
 }
 
-/// Waits for the wallet write lock from either a synchronous caller or a multi-thread runtime.
+/// Waits for the wallet write lock from a synchronous caller.
+///
+/// Async callers must use [`tokio::sync::Mutex::lock_owned`]. `blocking_lock_owned`
+/// panics when it is called from a current-thread runtime.
 pub(crate) fn hold_wallet_write_lock(
     scan_lock: &Arc<Mutex<()>>,
 ) -> tokio::sync::OwnedMutexGuard<()> {
@@ -65,7 +68,10 @@ pub(crate) fn hold_wallet_write_lock(
         {
             tokio::task::block_in_place(|| scan_lock.clone().blocking_lock_owned())
         }
-        _ => scan_lock.clone().blocking_lock_owned(),
+        Ok(_) => panic!(
+            "wallet write lock cannot block the current-thread runtime; await the mutex instead"
+        ),
+        Err(_) => scan_lock.clone().blocking_lock_owned(),
     }
 }
 
@@ -467,10 +473,6 @@ fn get_db_internal<P: AsRef<Path>>(
     if init {
         init_wallet_db(&mut data, None)?;
     }
-
-    // Height 0 is the legacy mempool marker. The upgraded backend treats it as mined.
-    let conn = Connection::open(&path)?;
-    crate::sql_statements::clear_legacy_mempool_heights(&conn)?;
 
     Ok(Db {
         data,

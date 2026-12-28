@@ -202,10 +202,18 @@ pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str
 		IFNULL(t.tx_index, 1) = 0 AS is_coinbase,
 		(NULLIF(t.mined_height, 0) IS NOT NULL
 		 AND :target_height - NULLIF(t.mined_height, 0) >= 100) AS is_mature,
-		IFNULL(t.trust_status, 0) AS trust_status
+		IFNULL(t.trust_status, 0) AS trust_status,
+		addresses.key_scope,
+		EXISTS (
+			SELECT 1
+			FROM v_received_output_spends wallet_spends
+			WHERE wallet_spends.transaction_id = t.id_tx
+			  AND wallet_spends.account_id = txo.account_id
+		) AS sent_by_wallet_to_self
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
 	INNER JOIN accounts a ON a.id = txo.account_id
+	LEFT OUTER JOIN addresses ON addresses.id = txo.address_id
 	WHERE a.uuid = :account_uuid
 	  AND ({creating})
 	  AND txo.id NOT IN (
