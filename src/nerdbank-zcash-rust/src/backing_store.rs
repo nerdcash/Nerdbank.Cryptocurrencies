@@ -39,7 +39,7 @@ use crate::{block_source::BlockCache, error::Error, sync_timing::SyncTiming};
 static WALLET_SCAN_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
-/// Lock that serializes one scan commit of `path` with a spending-key upgrade.
+/// Lock that serializes wallet writes of `path` with balance reads and spending-key upgrades.
 ///
 /// The key is the canonical path, so a relative path, an absolute path, and a symlink
 /// to the same wallet file share one mutex. Fails if `path` cannot be resolved.
@@ -50,6 +50,29 @@ pub(crate) fn wallet_scan_lock(path: &Path) -> Result<Arc<Mutex<()>>, Error> {
         .entry(canonical)
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone())
+}
+
+/// Waits for the wallet write lock from a synchronous caller.
+///
+/// Async callers must use [`tokio::sync::Mutex::lock_owned`]. `blocking_lock_owned`
+/// panics when it is called from a current-thread runtime.
+pub(crate) fn hold_wallet_write_lock(
+    scan_lock: &Arc<Mutex<()>>,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle)
+            if matches!(
+                handle.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+            ) =>
+        {
+            tokio::task::block_in_place(|| scan_lock.clone().blocking_lock_owned())
+        }
+        Ok(_) => panic!(
+            "wallet write lock cannot block the current-thread runtime; await the mutex instead"
+        ),
+        Err(_) => scan_lock.clone().blocking_lock_owned(),
+    }
 }
 
 /// Operating-system RNG stored on [`WalletDb`].
@@ -101,6 +124,7 @@ impl Db {
         let birthday =
             chain_state_birthday(client, birthday.saturating_sub(1), recover_until).await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_hd(name, seed, account_index, &birthday, None)?)
@@ -120,6 +144,7 @@ impl Db {
             .birthday_for_import(client, birthday, None, importing_spending)
             .await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_ufvk(name, ufvk, &birthday, purpose, key_source)?)
@@ -139,6 +164,7 @@ impl Db {
             .birthday_for_import(client, birthday, None, false)
             .await?;
 
+        let _writes = wallet_scan_lock(&self.path)?.lock_owned().await;
         Ok(self
             .data
             .import_account_uivk(name, uivk, &birthday, key_source)?)
@@ -326,6 +352,7 @@ fn priority_code(priority: ScanPriority) -> i64 {
         ScanPriority::OpenAdjacent => 30,
         ScanPriority::FoundNote => 40,
         ScanPriority::ChainTip => 50,
+        ScanPriority::Anchor => 55,
         ScanPriority::Verify => 60,
     }
 }
@@ -338,6 +365,7 @@ fn parse_priority_code(code: i64) -> Option<ScanPriority> {
         30 => Some(ScanPriority::OpenAdjacent),
         40 => Some(ScanPriority::FoundNote),
         50 => Some(ScanPriority::ChainTip),
+        55 => Some(ScanPriority::Anchor),
         60 => Some(ScanPriority::Verify),
         _ => None,
     }

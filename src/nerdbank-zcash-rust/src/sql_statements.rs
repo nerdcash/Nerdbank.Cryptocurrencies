@@ -97,9 +97,14 @@ pub(crate) fn get_birthday_heights_sql(expiry_delta_sql: &str) -> String {
 
 // The v_tx_outputs view doesn't include transparent UTXOs, so we filter them out (for good measure) and add them via UNION with the utxos table.
 /// Returns unspent-note SQL, ignoring spends that expired without being mined.
+/// Creating transactions that expired unmined are excluded with the same mined-or-unexpired
+/// rules the backend uses for balances.
 /// The caller binds `:account_uuid` and the exclusive chain-tip `:target_height`.
 pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
     let unexpired_spend = unexpired_spend_condition(expiry_delta_sql);
+    let shielded_creating = tx_unexpired_condition("tx", expiry_delta_sql);
+    let transparent_creating = tx_mined_or_unexpired_condition("t");
+    let ephemeral = excluding_wallet_internal_ephemeral_outputs("txo", "addresses", "t", "a");
     format!(
         r#"
 	WITH params(account_id) AS (
@@ -109,11 +114,38 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 	)
 
 	SELECT
-		tx.block,
+		-- `block` stays NULL until the matching `blocks` row exists. `mined_height` is
+		-- recorded as soon as the transaction is known to be mined, including during catch-up.
+		-- Mempool observations can store `mined_height = 0`; that height is not a confirmation.
+		COALESCE(NULLIF(tx.mined_height, 0), tx.block) AS block,
+		tx.block AS scanned_block,
+		coalesce(s.witness_settled_height, o.witness_settled_height, i.witness_settled_height) AS witness_settled_height,
 		txo.value,
 		txo.output_pool,
 		coalesce(s.recipient_key_scope, o.recipient_key_scope, i.recipient_key_scope) AS recipient_key_scope,
-		COALESCE(txo.from_account_uuid = txo.to_account_uuid, 0) AS is_change
+		-- The backend marks change only for internal-scope notes. A self-payment to an
+		-- external receiver stays income even though the sending account is this account.
+		COALESCE(txo.is_change, 0) AS is_change,
+		coalesce(s.lock_expiry_height, o.lock_expiry_height, i.lock_expiry_height) AS lock_expiry_height,
+		IFNULL(tx.trust_status, 0) AS trust_status,
+		(SELECT MAX(tt.mined_height)
+		 FROM transparent_received_output_spends ros
+		 LEFT OUTER JOIN transparent_received_outputs tro
+		   ON tro.id = ros.transparent_received_output_id
+		  AND tro.account_id = (SELECT account_id FROM params)
+		 LEFT OUTER JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx) AS max_shielding_input_height,
+		(SELECT MIN(IFNULL(tt.trust_status, 0))
+		 FROM transparent_received_output_spends ros
+		 LEFT OUTER JOIN transparent_received_outputs tro
+		   ON tro.id = ros.transparent_received_output_id
+		  AND tro.account_id = (SELECT account_id FROM params)
+		 LEFT OUTER JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx) AS min_shielding_input_trust,
+		coalesce(s.commitment_tree_position, o.commitment_tree_position, i.commitment_tree_position)
+			AS commitment_tree_position,
+		NULL AS coin_kind,
+		tx.tx_index
 	FROM v_tx_outputs txo
 	INNER JOIN transactions tx ON tx.txid = txo.txid
 	LEFT OUTER JOIN sapling_received_notes s ON txo.output_pool = 2 AND s.transaction_id = tx.id_tx AND s.output_index = txo.output_index
@@ -123,19 +155,33 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 	LEFT OUTER JOIN ironwood_received_notes i ON txo.output_pool = 4 AND i.transaction_id = tx.id_tx AND i.action_index = txo.output_index
 	LEFT OUTER JOIN ironwood_received_note_spends isp ON isp.ironwood_received_note_id = i.id AND isp.transaction_id IN (SELECT transaction_id FROM unexpired_spends)
 	WHERE txo.to_account_uuid = :account_uuid AND ss.transaction_id IS NULL AND os.transaction_id IS NULL AND isp.transaction_id IS NULL AND txo.output_pool > 0
+	  AND ({shielded_creating})
 
 	UNION ALL
 
 	SELECT
-		t.block,
+		COALESCE(NULLIF(t.mined_height, 0), t.block) AS block,
+		t.block AS scanned_block,
+		NULL AS witness_settled_height,
 		value_zat,
 		0, -- output_pool
 		0, -- recipient_key_scope
-		0  -- is_change
+		0, -- is_change
+		txo.lock_expiry_height,
+		IFNULL(t.trust_status, 0) AS trust_status,
+		NULL AS max_shielding_input_height,
+		NULL AS min_shielding_input_trust,
+		NULL AS commitment_tree_position,
+		txo.coin_kind,
+		t.tx_index
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
+	INNER JOIN accounts a ON a.id = txo.account_id
+	LEFT OUTER JOIN addresses ON addresses.id = txo.address_id
 	LEFT OUTER JOIN transparent_received_output_spends j ON txo.id = j.transparent_received_output_id AND j.transaction_id IN (SELECT transaction_id FROM unexpired_spends)
-	WHERE account_id = (SELECT account_id FROM params) AND j.transaction_id IS NULL
+	WHERE txo.account_id = (SELECT account_id FROM params) AND j.transaction_id IS NULL
+	  AND ({transparent_creating})
+	  AND ({ephemeral})
 "#
     )
 }
@@ -149,13 +195,33 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 /// chain tip, matching `spent_utxos_clause`).
 pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str) -> String {
     let unexpired_spend = unexpired_spend_condition(expiry_delta_sql);
+    let creating = tx_mined_or_unexpired_condition("t");
+    let ephemeral = excluding_wallet_internal_ephemeral_outputs("txo", "addresses", "t", "a");
     format!(
         r#"
-	SELECT t.mined_height, txo.value_zat
+	SELECT
+		NULLIF(t.mined_height, 0),
+		txo.value_zat,
+		txo.lock_expiry_height,
+		txo.coin_kind,
+		IFNULL(t.tx_index, 1) = 0 AS is_coinbase,
+		(NULLIF(t.mined_height, 0) IS NOT NULL
+		 AND :target_height - NULLIF(t.mined_height, 0) >= 100) AS is_mature,
+		IFNULL(t.trust_status, 0) AS trust_status,
+		addresses.key_scope,
+		EXISTS (
+			SELECT 1
+			FROM v_received_output_spends wallet_spends
+			WHERE wallet_spends.transaction_id = t.id_tx
+			  AND wallet_spends.account_id = txo.account_id
+		) AS sent_by_wallet_to_self
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
 	INNER JOIN accounts a ON a.id = txo.account_id
+	LEFT OUTER JOIN addresses ON addresses.id = txo.address_id
 	WHERE a.uuid = :account_uuid
+	  AND ({creating})
+	  AND ({ephemeral})
 	  AND txo.id NOT IN (
 		SELECT spent.transparent_received_output_id
 		FROM transparent_received_output_spends spent
@@ -166,17 +232,77 @@ pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str
     )
 }
 
+/// Decodes a stored mined height.
+///
+/// The upgraded backend stores an unmined transaction as `NULL`. Older wallet rows and
+/// lightwalletd mempool observations used height 0 for the same state.
+pub(crate) fn decode_mined_height(height: Option<u32>) -> Option<u32> {
+    height.filter(|height| *height > 0)
+}
+
+/// Rewrites legacy mempool rows that stored mined height 0.
+///
+/// The backend treats height 0 as mined, while this wallet treats that height as unmined.
+/// Clearing those rows keeps history, local balances, and the library overlay in agreement.
+pub(crate) fn clear_legacy_mempool_heights(conn: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE transactions SET mined_height = NULL WHERE mined_height = 0",
+        [],
+    )
+}
+
 /// Matches librustzcash's mined-or-unexpired transaction condition at `:target_height`.
 fn unexpired_spend_condition(expiry_delta_sql: &str) -> String {
+    tx_unexpired_condition("stx", expiry_delta_sql)
+}
+
+/// Shielded balance queries keep an unmined creating transaction only while it is unexpired.
+/// `mined_height = 0` is treated as unmined, matching mempool observations stored by this wallet.
+fn tx_unexpired_condition(tx: &str, expiry_delta_sql: &str) -> String {
+    let expiry_delta_sql = expiry_delta_sql.replace(
+        "stx.min_observed_height",
+        &format!("{tx}.min_observed_height"),
+    );
     format!(
         r#"
-		stx.mined_height < :target_height
-		OR stx.expiry_height = 0
-		OR stx.expiry_height >= :target_height
+		NULLIF({tx}.mined_height, 0) < :target_height
+		OR {tx}.expiry_height = 0
+		OR {tx}.expiry_height >= :target_height
 		OR (
-			stx.expiry_height IS NULL
-			AND stx.min_observed_height + {expiry_delta_sql} >= :target_height
+			{tx}.expiry_height IS NULL
+			AND {tx}.min_observed_height + {expiry_delta_sql} >= :target_height
 		)
+	"#
+    )
+}
+
+/// Excludes wallet-created ephemeral outputs that the backend treats as likely spent.
+fn excluding_wallet_internal_ephemeral_outputs(
+    transparent_received_outputs: &str,
+    addresses: &str,
+    tx: &str,
+    accounts: &str,
+) -> String {
+    format!(
+        r#"
+		{addresses}.key_scope != 2
+		OR {tx}.id_tx NOT IN (
+			SELECT transaction_id
+			FROM v_received_output_spends
+			WHERE v_received_output_spends.account_id = {accounts}.id
+		)
+		OR {transparent_received_outputs}.max_observed_unspent_height > {tx}.expiry_height
+	"#
+    )
+}
+
+/// Transparent balance queries keep a creating transaction only when it is mined or unexpired.
+fn tx_mined_or_unexpired_condition(tx: &str) -> String {
+    format!(
+        r#"
+		NULLIF({tx}.mined_height, 0) < :target_height
+		OR {tx}.expiry_height = 0
+		OR {tx}.expiry_height >= :target_height
 	"#
     )
 }

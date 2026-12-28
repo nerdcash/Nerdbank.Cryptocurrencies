@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, named_params};
 use std::{
     borrow::Borrow,
     collections::{BTreeSet, HashMap},
-    future::Future,
     ops::Range,
     path::Path,
     sync::Arc,
@@ -163,7 +162,7 @@ async fn sync_scoped<P: AsRef<Path>>(
     if view_only {
         info!("View-only wallet; skipping note commitment subtree roots");
     } else {
-        update_subtree_roots(&mut client.clone(), &mut db.data, &state.timing).await?;
+        update_subtree_roots(&mut client.clone(), &mut db.data, &db.path, &state.timing).await?;
     }
 
     let mut status = SyncUpdateData {
@@ -197,7 +196,10 @@ async fn sync_scoped<P: AsRef<Path>>(
         .map_err(|e| Error::Internal(format!("Invalid block height: {e}")))?;
 
         // 4) Notify the wallet of the updated chain tip.
-        db.data.update_chain_tip(status.tip_height.into())?;
+        {
+            let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
+            db.data.update_chain_tip(status.tip_height.into())?;
+        }
 
         fn report_new_transactions<P: AsRef<Path>>(
             txids: Vec<TxId>,
@@ -290,14 +292,18 @@ async fn sync_scoped<P: AsRef<Path>>(
                 }
             });
 
-            apply_in_order_bounded(fetches, RPC_CONCURRENCY, |fetched| {
+            let mut incoming =
+                std::pin::pin!(stream::iter(fetches).buffered(RPC_CONCURRENCY.max(1)));
+            while let Some(fetched) = incoming.next().await {
+                let fetched = fetched?;
                 let txids = store_transparent_transactions(
                     &mut db,
                     &state.network,
                     &fetched.address,
                     &fetched.range,
                     fetched.raw_transactions,
-                )?;
+                )
+                .await?;
                 if !txids.is_empty() {
                     taddrs[fetched.index].used = true;
                     report_new_transactions(
@@ -309,9 +315,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                         state.network,
                     )?;
                 }
-                Ok(())
-            })
-            .await?;
+            }
 
             if let Some(error) = height_error {
                 return Err(error);
@@ -466,6 +470,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                             },
                         );
                         info!("Got status {:?}", status);
+                        let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                         db.data.set_transaction_status(*txid, status)?;
                     }
                     TransactionDataRequest::Enhancement(txid) => {
@@ -480,6 +485,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                         {
                             None => {
                                 info!("Txid not recognized {:?}", txid);
+                                let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                                 db.data.set_transaction_status(
                                     *txid,
                                     TransactionStatus::TxidNotRecognized,
@@ -490,6 +496,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                                     "Enhancing tx {:?} with mined height {:?}",
                                     txid, mined_height
                                 );
+                                let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                                 decrypt_and_store_transaction(
                                     &state.network,
                                     &mut db.data,
@@ -503,45 +510,54 @@ async fn sync_scoped<P: AsRef<Path>>(
                         // Ephemeral-address checks leave `block_range_end` unset, meaning "through
                         // the tip". The lightwalletd wire range requires both ends (zinder returns
                         // `range.end is required` when `end` is absent) and rejects height 0.
-                        if let Some(range) = taddress_txid_block_range(
-                            tia.block_range_start(),
-                            tia.block_range_end(),
-                            BlockHeight::from(status.tip_height),
-                        ) {
-                            let _timer = state.timing.start(Phase::TransparentTxids);
-                            let address = tia.address().encode(&state.network);
-                            let request = service::TransparentAddressBlockFilter {
-                                address: address.clone(),
-                                range: Some(range),
-                            };
-
-                            let mut stream = client.get_taddress_txids(request).await?.into_inner();
-                            while let Some(raw_tx) = stream.next().await {
-                                let (tx, mined_height) = parse_raw_transaction(
-                                    &state.network,
-                                    status.tip_height.into(),
-                                    raw_tx?,
-                                )?;
-                                info!(
-                                    "Found tx {:?} for address {} with mined height {:?}",
-                                    tx.txid(),
-                                    address,
-                                    mined_height
-                                );
-                                decrypt_and_store_transaction(
-                                    &state.network,
-                                    &mut db.data,
-                                    &tx,
-                                    mined_height,
-                                )?
-                            }
-                        } else {
-                            info!(
-                                "Skipping transparent address query; start {} end {:?} tip {} contains no indexable block",
+                        if let Some(legacy) = tia.address().legacy() {
+                            if let Some(range) = taddress_txid_block_range(
                                 tia.block_range_start(),
                                 tia.block_range_end(),
-                                status.tip_height
-                            );
+                                BlockHeight::from(status.tip_height),
+                            ) {
+                                let _timer = state.timing.start(Phase::TransparentTxids);
+                                let address = legacy.encode(&state.network);
+                                let request = service::TransparentAddressBlockFilter {
+                                    address: address.clone(),
+                                    range: Some(range),
+                                };
+
+                                let mut stream =
+                                    client.get_taddress_txids(request).await?.into_inner();
+                                while let Some(raw_tx) = stream.next().await {
+                                    let (tx, mined_height) = parse_raw_transaction(
+                                        &state.network,
+                                        status.tip_height.into(),
+                                        raw_tx?,
+                                    )?;
+                                    info!(
+                                        "Found tx {:?} for address {} with mined height {:?}",
+                                        tx.txid(),
+                                        address,
+                                        mined_height
+                                    );
+                                    let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
+                                    decrypt_and_store_transaction(
+                                        &state.network,
+                                        &mut db.data,
+                                        &tx,
+                                        mined_height,
+                                    )?
+                                }
+                            } else {
+                                info!(
+                                    "Skipping transparent address query; start {} end {:?} tip {} contains no indexable block",
+                                    tia.block_range_start(),
+                                    tia.block_range_end(),
+                                    status.tip_height
+                                );
+                            }
+                        } else {
+                            return Err(Error::InvalidArgument(format!(
+                                "Post-quantum receiver history is not supported: {}",
+                                tia.lookup_address(&state.network)
+                            )));
                         }
                     }
                 }
@@ -692,7 +708,7 @@ fn fill_in_taddrs_to_gap_limit(
                 None => {
                     let ua =
                         db.put_address_with_diversifier_index(account.to_owned(), index.into())?;
-                    if let Some(taddr) = ua.transparent() {
+                    if let Some(taddr) = ua.transparent().and_then(|receiver| receiver.legacy()) {
                         let sync_info = TransparentAddressSyncInfo {
                             account_id: *account,
                             index,
@@ -754,8 +770,11 @@ fn calculate_transaction_fee(
         transaction
             .transparent_bundle()
             .map_or(Ok(ZatBalance::zero()), |b| {
-                b.value_balance(|outpoint| get_prevout_value(outpoint, conn))?
-                    .ok_or(Error::OutPointMissing)
+                zcash_primitives::transaction::components::transparent::value_balance(
+                    b,
+                    |outpoint| get_prevout_value(outpoint, conn),
+                )?
+                .ok_or(Error::OutPointMissing)
             })?;
     let sprout_value_balance = transaction.sprout_bundle().map_or(ZatBalance::zero(), |b| {
         b.value_balance().unwrap_or(ZatBalance::zero())
@@ -860,11 +879,14 @@ async fn download_full_shielded_transactions<P: AsRef<Path> + Clone>(
 
     // Fetches overlap. Decrypt-and-store stays in txid order so a failure still leaves the
     // same prefix of transactions that a sequential loop would have committed.
-    apply_in_order_bounded(fetches, RPC_CONCURRENCY, |(_txid, tx, height)| {
-        decrypt_and_store_transaction(&network, &mut db.data, &tx, Some(height))?;
-        Ok(())
-    })
-    .await?;
+    {
+        let mut incoming = std::pin::pin!(stream::iter(fetches).buffered(RPC_CONCURRENCY.max(1)));
+        while let Some(item) = incoming.next().await {
+            let (_txid, tx, height) = item?;
+            let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
+            decrypt_and_store_transaction(&network, &mut db.data, &tx, Some(height))?;
+        }
+    }
 
     Ok(txids)
 }
@@ -895,6 +917,7 @@ async fn download_subtree_roots<H: HashSer + Send>(
 async fn update_subtree_roots<P: Parameters>(
     client: &mut CompactTxStreamerClient<Channel>,
     db_data: &mut WalletDb<rusqlite::Connection, P, SystemClock, WalletRng>,
+    wallet_path: &Path,
     timing: &SyncTiming,
 ) -> Result<(), anyhow::Error> {
     // Subtree roots are a contiguous prefix from index 0. Scan ranges run chain-tip before
@@ -907,6 +930,10 @@ async fn update_subtree_roots<P: Parameters>(
             .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_sapling_subtree_roots(0, &sapling_roots)
             .map_err(|e| {
@@ -922,6 +949,10 @@ async fn update_subtree_roots<P: Parameters>(
     .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_orchard_subtree_roots(0, &orchard_roots)
             .map_err(|e| {
@@ -937,6 +968,10 @@ async fn update_subtree_roots<P: Parameters>(
     .await?;
     {
         let _timer = timing.start(Phase::DbWrite);
+        let _writes = wallet_scan_lock(wallet_path)
+            .map_err(|e| anyhow::anyhow!("wallet lock: {e}"))?
+            .lock_owned()
+            .await;
         db_data
             .put_ironwood_subtree_roots(0, &ironwood_roots)
             .map_err(|e| {
@@ -1044,13 +1079,14 @@ async fn fetch_transparent_transactions(
     Ok(transactions)
 }
 
-fn store_transparent_transactions(
+async fn store_transparent_transactions(
     db: &mut Db,
     network: &Network,
     address: &TransparentAddress,
     range: &BlockRange,
     raw_transactions: Vec<RawTransaction>,
 ) -> Result<Vec<TxId>, Error> {
+    let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
     let mut txids = Vec::new();
     for rawtx in raw_transactions {
         let height = BlockHeight::from_u32(rawtx.height as u32);
@@ -1062,7 +1098,7 @@ fn store_transparent_transactions(
 
         // Record receives.
         if let Some(t) = tx.transparent_bundle() {
-            for (txout_index, txout) in t.vout.iter().enumerate() {
+            for (txout_index, txout) in t.vout().iter().enumerate() {
                 let outpoint = OutPoint::new(tx.txid().as_ref().to_owned(), txout_index as u32);
                 if let Some(output) = WalletTransparentOutput::from_parts(
                     outpoint,
@@ -1092,13 +1128,14 @@ fn store_transparent_transactions(
 ///
 /// The first error is returned after every earlier success has been applied. Later futures are
 /// dropped, which cancels in-flight lightwalletd reads. A concurrency of 0 runs one at a time.
+#[cfg(test)]
 async fn apply_in_order_bounded<T, E, Fut>(
     jobs: impl IntoIterator<Item = Fut>,
     concurrency: usize,
     mut apply: impl FnMut(T) -> Result<(), E>,
 ) -> Result<(), E>
 where
-    Fut: Future<Output = Result<T, E>>,
+    Fut: std::future::Future<Output = Result<T, E>>,
 {
     let mut incoming = std::pin::pin!(stream::iter(jobs).buffered(concurrency.max(1)));
     while let Some(item) = incoming.next().await {
@@ -1620,7 +1657,7 @@ async fn ensure_tree_maintenance(
     let maintains_trees = db.data.maintains_note_commitment_trees()?;
     if maintains_trees && state.view_only {
         info!("A spending account is in the wallet; loading note commitment subtree roots");
-        update_subtree_roots(client, &mut db.data, &state.timing).await?;
+        update_subtree_roots(client, &mut db.data, &db.path, &state.timing).await?;
     }
     state.view_only = !maintains_trees;
     Ok(())
@@ -1715,14 +1752,16 @@ async fn watch_mempool<P: AsRef<Path>>(
     while let Some(raw_tx) = response.message().await? {
         if progress.is_some() {
             let tx = Transaction::read(raw_tx.data.reader(), BranchId::Sapling)?;
-            decrypt_and_store_transaction(
-                network,
-                &mut db.data,
-                &tx,
-                Some((raw_tx.height as u32).into()),
-            )?;
+            {
+                let _writes = wallet_scan_lock(data_file.as_ref())?.lock_owned().await;
+                decrypt_and_store_transaction(
+                    network,
+                    &mut db.data,
+                    &tx,
+                    mined_height_from_mempool_stream(raw_tx.height),
+                )?;
+            }
 
-            // The sql table records mempool transactions with a mined height of 0.
             let mempool_range = Range {
                 start: BlockHeight::from_u32(0),
                 end: BlockHeight::from_u32(0),
@@ -1771,6 +1810,15 @@ async fn fetch_transaction(
     raw_tx
         .map(|raw_tx| parse_raw_transaction(params, chain_tip, raw_tx))
         .transpose()
+}
+
+/// `GetMempoolStream` reports only unconfirmed transactions.
+///
+/// The height field is not a mined height on this RPC. Lightwalletd and Zebra send 0,
+/// and the protocol comment also allows the latest block height. Neither value is a
+/// confirmation, so every transaction from this stream is stored as unmined.
+fn mined_height_from_mempool_stream(_raw_height: u64) -> Option<BlockHeight> {
+    None
 }
 
 fn parse_raw_transaction(
@@ -1884,10 +1932,7 @@ pub(crate) fn get_transactions(
             let mut tx = crate::interop::Transaction {
                 account_id: account_uuid.expose_uuid().as_bytes().to_vec(),
                 txid: row.get::<_, Vec<u8>>("txid")?,
-                mined_height: match row.get("mined_height")? {
-                    0 => None, // the db records unmined transactions with a height of 0.
-                    h => Some(h),
-                },
+                mined_height: crate::sql_statements::decode_mined_height(row.get("mined_height")?),
                 expired_unmined: row
                     .get::<_, Option<bool>>("expired_unmined")?
                     .unwrap_or(false),
@@ -2640,9 +2685,14 @@ mod tests {
             // Reusing the testnet wallet would make the mainnet root insert conflict.
             let data_file = testdir::testdir!().join(format!("{label}.sqlite"));
             let mut db = Db::init(&data_file, network).unwrap();
-            update_subtree_roots(&mut client, &mut db.data, &SyncTiming::disabled())
-                .await
-                .unwrap();
+            update_subtree_roots(
+                &mut client,
+                &mut db.data,
+                &data_file,
+                &SyncTiming::disabled(),
+            )
+            .await
+            .unwrap();
 
             assert_contiguous_from_zero(&data_file, "sapling_tree_shards");
             assert_contiguous_from_zero(&data_file, "orchard_tree_shards");
@@ -2729,6 +2779,64 @@ mod tests {
         let txs =
             get_transactions(&mut setup.db, &mut conn, &setup.network, None, None, None).unwrap();
         assert_eq!(txs.len(), 0);
+    }
+
+    /// Mempool-stream heights are observations, including a positive tip height.
+    #[test]
+    fn mempool_stream_transactions_are_stored_unmined() {
+        assert_eq!(mined_height_from_mempool_stream(0), None);
+        assert_eq!(mined_height_from_mempool_stream(2_500_000), None);
+    }
+
+    /// An unmined receipt stored with a NULL mined height can still be read from history.
+    #[test]
+    fn history_reads_unmined_receipt_with_null_mined_height() {
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = secrecy::SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = Connection::open(&data_file).unwrap();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let tx_id: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, expiry_height, min_observed_height)
+                 VALUES (?1, 200, 90) RETURNING id_tx",
+                [vec![0xe1; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO orchard_received_notes
+                (transaction_id, action_index, account_id, diversifier, value,
+                 rho, rseed, is_change, memo, recipient_key_scope)
+             VALUES (?1, 0, ?2, zeroblob(11), 25000000, zeroblob(32), zeroblob(32), 0, X'F6', 0)",
+            (tx_id, account_row),
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut conn = Connection::open(&data_file).unwrap();
+        let txs =
+            get_transactions(&mut db, &mut conn, &network, Some(account.id()), None, None).unwrap();
+        assert_eq!(txs.len(), 1);
+        assert_eq!(txs[0].mined_height, None);
     }
 
     #[tokio_shared_rt::test(flavor = "multi_thread")]

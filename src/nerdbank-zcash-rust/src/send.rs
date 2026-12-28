@@ -11,7 +11,7 @@ use zcash_client_backend::{
     },
     fees::StandardFeeRule,
     keys::UnifiedSpendingKey,
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
     proto::service,
     wallet::OvkPolicy,
     zip321::{Payment, TransactionRequest},
@@ -22,7 +22,7 @@ use zcash_primitives::transaction::TxId;
 use zcash_protocol::{consensus::Network, memo::MemoBytes, value::Zatoshis};
 
 use crate::{
-    backing_store::{Db, WalletRng},
+    backing_store::{Db, WalletRng, wallet_scan_lock},
     error::Error,
     grpc::get_client,
     interop::TransactionSendDetail,
@@ -78,6 +78,7 @@ pub(crate) fn create_send_proposal(
         request,
         ConfirmationsPolicy::default(),
         &wallet::input_selection::SpendPolicy::default(),
+        MaxTransactionSize::default(),
         None,
         None,
     )?)
@@ -99,18 +100,22 @@ pub async fn send_transaction<P: AsRef<Path>>(
     )?;
 
     let prover = get_prover()?;
-    let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
-        &mut db.data,
-        &network,
-        &SystemClock,
-        &mut WalletRng::default(),
-        &prover,
-        &prover,
-        &wallet::SpendingKeys::from_unified_spending_key(usk.to_owned()),
-        OvkPolicy::Sender,
-        &proposal,
-        None,
-    )?;
+    let write_lock = wallet_scan_lock(&db.path)?;
+    let txids = {
+        let _writes = write_lock.lock_owned().await;
+        create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
+            &mut db.data,
+            &network,
+            &SystemClock,
+            &mut WalletRng::default(),
+            &prover,
+            &prover,
+            &wallet::SpendingKeys::from_unified_spending_key(usk.to_owned()),
+            OvkPolicy::Sender,
+            &proposal,
+            None,
+        )?
+    };
 
     let mut result = Vec::new();
     for txid in txids {

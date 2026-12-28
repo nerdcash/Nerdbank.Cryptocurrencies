@@ -171,10 +171,9 @@ pub(crate) fn get_incoming_payments(
                 let mut tx = Transaction {
                     account_id: account_uuid.expose_uuid().as_bytes().to_vec(),
                     txid: row.get::<_, Vec<u8>>("txid")?,
-                    mined_height: match row.get("mined_height")? {
-                        0 => None,
-                        h => Some(h),
-                    },
+                    mined_height: crate::sql_statements::decode_mined_height(
+                        row.get("mined_height")?,
+                    ),
                     expired_unmined: row
                         .get::<_, Option<bool>>("expired_unmined")?
                         .unwrap_or(false),
@@ -300,19 +299,25 @@ fn find_receiver_info(
                 });
             }
 
-            if let Some(transparent_addr) = ua.transparent() {
-                // For transparent, we need to find the account by checking if the address
-                // can be derived from any account's transparent key
-                if let Some((account_uuid, addr_str)) =
-                    find_transparent_receiver_info(conn, network, transparent_addr)?
-                {
-                    receiver_infos.push(ReceiverInfo {
-                        account_uuid,
-                        diversifier: None,
-                        transparent_address: Some(addr_str),
-                        pool: PoolType::Transparent,
-                        scope: None,
-                    });
+            if let Some(receiver) = ua.transparent() {
+                if let Some(transparent_addr) = receiver.legacy() {
+                    // For transparent, we need to find the account by checking if the address
+                    // can be derived from any account's transparent key
+                    if let Some((account_uuid, addr_str)) =
+                        find_transparent_receiver_info(conn, network, transparent_addr)?
+                    {
+                        receiver_infos.push(ReceiverInfo {
+                            account_uuid,
+                            diversifier: None,
+                            transparent_address: Some(addr_str),
+                            pool: PoolType::Transparent,
+                            scope: None,
+                        });
+                    }
+                } else {
+                    return Err(Error::InvalidArgument(
+                        "Post-quantum transparent receivers are not supported.".to_string(),
+                    ));
                 }
             }
         }
@@ -1040,6 +1045,8 @@ mod tests {
              INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 150, 10);
              INSERT INTO sapling_tree_checkpoints (checkpoint_id) VALUES (100);
              INSERT INTO orchard_tree_checkpoints (checkpoint_id) VALUES (100);
+             INSERT INTO ironwood_tree_checkpoints (checkpoint_id) VALUES (100);
+             UPDATE ironwood_received_notes SET witness_settled_height = 100;
              INSERT INTO transactions (id_tx, txid, expiry_height, min_observed_height)
              VALUES (2, randomblob(32), 149, 100);
              INSERT INTO ironwood_received_note_spends (ironwood_received_note_id, transaction_id) VALUES (1, 2), (2, 2);"
@@ -1048,9 +1055,11 @@ mod tests {
             data_file: fixture.db.path.to_str().unwrap().to_owned(),
             network: Network::TestNetwork.into(),
         };
-        let fee: u64 = zcash_primitives::transaction::fees::zip317::FeeRule::standard()
-            .marginal_fee()
-            .into();
+        let fee: u64 = zcash_primitives::transaction::fees::zip317::marginal_fee(
+            &Network::TestNetwork,
+            zcash_protocol::consensus::BlockHeight::from_u32(1),
+        )
+        .into();
         let balances = crate::analysis::get_user_balances(
             &config,
             &fixture.account_uuid,
