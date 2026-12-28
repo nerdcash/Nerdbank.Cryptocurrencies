@@ -160,6 +160,15 @@ internal static class UnifiedEncoding
 			return false;
 		}
 
+		// ZIP-316 bounds the F4Jumble payload. Reject lengths outside that range before
+		// allocating the decoded buffer or the Bech32 work buffers.
+		if (length.Value.Data is < MinF4JumbleInputLength or > MaxF4JumbleInputLength)
+		{
+			errorCode = DecodeError.UnexpectedLength;
+			errorMessage = Strings.InvalidAddressLength;
+			return false;
+		}
+
 		Span<char> humanReadablePartChars = stackalloc char[length.Value.Tag];
 		Memory<byte> data = new byte[length.Value.Data];
 		if (!Bech32.Bech32m.TryDecode(encoding, humanReadablePartChars, data.Span, out errorCode, out errorMessage, out _))
@@ -168,13 +177,6 @@ internal static class UnifiedEncoding
 		}
 
 		humanReadablePart = humanReadablePartChars.ToString();
-
-		if (length.Value.Data is < MinF4JumbleInputLength or > MaxF4JumbleInputLength)
-		{
-			errorCode = DecodeError.UnexpectedLength;
-			errorMessage = Strings.InvalidAddressLength;
-			return false;
-		}
 
 		F4Jumble(data.Span, inverted: true);
 
