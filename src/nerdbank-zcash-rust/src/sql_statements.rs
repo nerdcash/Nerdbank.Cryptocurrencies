@@ -109,7 +109,9 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 	)
 
 	SELECT
-		tx.block,
+		-- `block` stays NULL until the matching `blocks` row exists. `mined_height` is
+		-- recorded as soon as the transaction is known to be mined, including during catch-up.
+		COALESCE(tx.mined_height, tx.block) AS block,
 		txo.value,
 		txo.output_pool,
 		coalesce(s.recipient_key_scope, o.recipient_key_scope, i.recipient_key_scope) AS recipient_key_scope,
@@ -127,7 +129,7 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 	UNION ALL
 
 	SELECT
-		t.block,
+		COALESCE(t.mined_height, t.block) AS block,
 		value_zat,
 		0, -- output_pool
 		0, -- recipient_key_scope

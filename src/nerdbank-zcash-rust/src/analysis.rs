@@ -138,6 +138,13 @@ pub fn get_user_balances(
         .into();
     let minimum_fee: u64 = zip317::minimum_fee(&network, fee_height).into();
     let mut balances = UserBalances::default();
+    // Confirmed change that has met the trusted confirmation depth is not
+    // `change_pending_confirmation`. Without a spendable anchor the library reports it as
+    // pending spendability, and the overlay would otherwise drop the principal while the
+    // legacy fee total remains.
+    let mut confirmed_change_awaiting_spendability = 0u64;
+    let trusted_height =
+        u32::from(fee_height).saturating_sub(u32::from(confirmations_policy.trusted()));
     // View-only shielded notes are reported from `viewed_value`. The legacy note query
     // classifies those same notes as spendable or immature and adds a spending fee, which
     // double-counts them once `viewed` is included. Transparent rows still use that query
@@ -206,6 +213,9 @@ pub fn get_user_balances(
                 } else if block_height.is_some() {
                     if is_change {
                         balances.immature_change += value;
+                        if block_height.is_some_and(|height| height <= trusted_height) {
+                            confirmed_change_awaiting_spendability += value;
+                        }
                     } else {
                         balances.immature_income += value;
                     }
@@ -234,16 +244,25 @@ pub fn get_user_balances(
     // the summary for the shielded split and keeps the legacy query's transparent figures.
     // A view-only wallet classifies transparent outputs from mined height directly, because the
     // library's pending and uneconomic buckets mix confirmed and unconfirmed funds.
+    let mut overlaid_library_balance = false;
     if let Some(summary) = db.data.get_wallet_summary(confirmations_policy)? {
         let account_balance = summary
             .account_balances()
             .get(account_uuid)
             .ok_or_else(|| Error::InvalidArgument("Account not found.".to_string()))?;
         overlay_library_balance(&mut balances, account_balance, view_only);
+        overlaid_library_balance = true;
     } else if let Some(snapshot) = db.data.get_wallet_snapshot(confirmations_policy)?
         && let Some(account_balance) = snapshot.account_balances().get(account_uuid)
     {
         overlay_library_balance(&mut balances, account_balance, view_only);
+        overlaid_library_balance = true;
+    }
+    // The overlay replaces immature change with the library's pending-confirmation total.
+    // Add back confirmed change that has already reached the trusted depth but still cannot
+    // be spent, which the library keeps outside that total.
+    if overlaid_library_balance && !view_only {
+        balances.immature_change += confirmed_change_awaiting_spendability;
     }
     if view_only {
         add_view_only_transparent_outputs(
@@ -511,16 +530,12 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        conn.execute(
-            "INSERT INTO blocks (height, hash, time, sapling_tree, sapling_commitment_tree_size)
-             VALUES (10, zeroblob(32), 0, X'', 0)",
-            [],
-        )
-        .unwrap();
+        // Transparent discovery can record `mined_height` before the matching block row exists,
+        // which leaves `transactions.block` NULL.
         let tx_id: i64 = conn
             .query_row(
-                "INSERT INTO transactions (txid, block, mined_height, min_observed_height)
-                 VALUES (?1, 10, 10, 10) RETURNING id_tx",
+                "INSERT INTO transactions (txid, mined_height, min_observed_height)
+                 VALUES (?1, 10, 10) RETURNING id_tx",
                 [vec![0x11; 32]],
                 |row| row.get(0),
             )
@@ -546,6 +561,129 @@ mod tests {
         assert_eq!(balances.spendable, 0);
         assert_eq!(balances.immature_income, 25_000_000);
         assert_eq!(balances.incoming, 0);
+    }
+
+    /// Confirmed shielded change stays in the main balance when catch-up has no anchor.
+    /// Change that is still inside the trusted confirmation window stays pending once.
+    #[test]
+    fn spending_balance_keeps_confirmed_change_without_an_anchor() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{
+            Account as _, AccountBirthday, WalletRead, WalletWrite,
+        };
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            db.data
+                .get_target_and_anchor_heights(ConfirmationsPolicy::default().trusted())
+                .unwrap()
+                .is_none()
+        );
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let insert_change = |txid_byte: u8, mined_height: u32, value: i64, action_index: i64| {
+            let tx_id: i64 = conn
+                .query_row(
+                    "INSERT INTO transactions (txid, mined_height, min_observed_height)
+                     VALUES (?1, ?2, ?2) RETURNING id_tx",
+                    (vec![txid_byte; 32], mined_height),
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO orchard_received_notes
+                    (transaction_id, action_index, account_id, diversifier, value,
+                     rho, rseed, is_change, memo, recipient_key_scope)
+                 VALUES (?1, ?2, ?3, zeroblob(11), ?4, zeroblob(32), zeroblob(32), 1, X'F6', 1)",
+                (tx_id, action_index, account_row, value),
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sent_notes
+                    (transaction_id, output_pool, output_index, from_account_id,
+                     to_account_id, value, memo)
+                 VALUES (?1, 3, ?2, ?3, ?3, ?4, X'F6')",
+                (tx_id, action_index, account_row, value),
+            )
+            .unwrap();
+        };
+        // Height 10 is past the default trusted depth at target height 100.
+        insert_change(0x21, 10, 25_000_000, 0);
+        // Height 99 is still inside that window, so the library reports it as pending change.
+        insert_change(0x22, 99, 8_000_000, 0);
+        drop(conn);
+
+        let account_balance = if let Some(summary) = db
+            .data
+            .get_wallet_summary(ConfirmationsPolicy::default())
+            .unwrap()
+        {
+            *summary
+                .account_balances()
+                .get(&account.id())
+                .expect("account balance")
+        } else {
+            *db.data
+                .get_wallet_snapshot(ConfirmationsPolicy::default())
+                .unwrap()
+                .expect("spending wallet snapshot")
+                .account_balances()
+                .get(&account.id())
+                .expect("account balance")
+        };
+        assert_eq!(account_balance.spendable_value().into_u64(), 0);
+        assert_eq!(
+            account_balance.change_pending_confirmation().into_u64(),
+            8_000_000
+        );
+        assert_eq!(
+            account_balance.value_pending_spendability().into_u64(),
+            25_000_000
+        );
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.spendable, 0);
+        assert_eq!(balances.immature_change, 33_000_000);
+        assert_eq!(balances.incoming, 0);
+        assert!(
+            balances.spendable + balances.immature_change + balances.immature_income
+                >= balances.minimum_fees
+        );
     }
 
     /// An unmined spend that has expired does not keep the transparent output out of the balance.
