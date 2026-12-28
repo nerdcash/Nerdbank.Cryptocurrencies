@@ -125,7 +125,26 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 		-- The backend marks change only for internal-scope notes. A self-payment to an
 		-- external receiver stays income even though the sending account is this account.
 		COALESCE(txo.is_change, 0) AS is_change,
-		coalesce(s.lock_expiry_height, o.lock_expiry_height, i.lock_expiry_height) AS lock_expiry_height
+		coalesce(s.lock_expiry_height, o.lock_expiry_height, i.lock_expiry_height) AS lock_expiry_height,
+		IFNULL(tx.trust_status, 0) AS trust_status,
+		(SELECT MAX(tt.mined_height)
+		 FROM transparent_received_output_spends ros
+		 JOIN transparent_received_outputs tro
+		   ON tro.id = ros.transparent_received_output_id
+		 JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx
+		   AND tro.account_id = (SELECT account_id FROM params)) AS max_shielding_input_height,
+		(SELECT MIN(IFNULL(tt.trust_status, 0))
+		 FROM transparent_received_output_spends ros
+		 JOIN transparent_received_outputs tro
+		   ON tro.id = ros.transparent_received_output_id
+		 JOIN transactions tt ON tt.id_tx = tro.transaction_id
+		 WHERE ros.transaction_id = tx.id_tx
+		   AND tro.account_id = (SELECT account_id FROM params)) AS min_shielding_input_trust,
+		coalesce(s.commitment_tree_position, o.commitment_tree_position, i.commitment_tree_position)
+			AS commitment_tree_position,
+		NULL AS coin_kind,
+		tx.tx_index
 	FROM v_tx_outputs txo
 	INNER JOIN transactions tx ON tx.txid = txo.txid
 	LEFT OUTER JOIN sapling_received_notes s ON txo.output_pool = 2 AND s.transaction_id = tx.id_tx AND s.output_index = txo.output_index
@@ -147,7 +166,13 @@ pub(crate) fn get_unspent_notes_sql(expiry_delta_sql: &str) -> String {
 		0, -- output_pool
 		0, -- recipient_key_scope
 		0, -- is_change
-		txo.lock_expiry_height
+		txo.lock_expiry_height,
+		IFNULL(t.trust_status, 0) AS trust_status,
+		NULL AS max_shielding_input_height,
+		NULL AS min_shielding_input_trust,
+		NULL AS commitment_tree_position,
+		txo.coin_kind,
+		t.tx_index
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
 	LEFT OUTER JOIN transparent_received_output_spends j ON txo.id = j.transparent_received_output_id AND j.transaction_id IN (SELECT transaction_id FROM unexpired_spends)
@@ -169,7 +194,15 @@ pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str
     let creating = tx_mined_or_unexpired_condition("t");
     format!(
         r#"
-	SELECT NULLIF(t.mined_height, 0), txo.value_zat
+	SELECT
+		NULLIF(t.mined_height, 0),
+		txo.value_zat,
+		txo.lock_expiry_height,
+		txo.coin_kind,
+		IFNULL(t.tx_index, 1) = 0 AS is_coinbase,
+		(NULLIF(t.mined_height, 0) IS NOT NULL
+		 AND :target_height - NULLIF(t.mined_height, 0) >= 100) AS is_mature,
+		IFNULL(t.trust_status, 0) AS trust_status
 	FROM transparent_received_outputs txo
 	INNER JOIN transactions t ON t.id_tx = txo.transaction_id
 	INNER JOIN accounts a ON a.id = txo.account_id
@@ -182,6 +215,25 @@ pub(crate) fn get_unspent_transparent_by_mined_height_sql(expiry_delta_sql: &str
 		WHERE {unexpired_spend}
 	  )
 "#
+    )
+}
+
+/// Decodes a stored mined height.
+///
+/// The upgraded backend stores an unmined transaction as `NULL`. Older wallet rows and
+/// lightwalletd mempool observations used height 0 for the same state.
+pub(crate) fn decode_mined_height(height: Option<u32>) -> Option<u32> {
+    height.filter(|height| *height > 0)
+}
+
+/// Rewrites legacy mempool rows that stored mined height 0.
+///
+/// The backend treats height 0 as mined, while this wallet treats that height as unmined.
+/// Clearing those rows keeps history, local balances, and the library overlay in agreement.
+pub(crate) fn clear_legacy_mempool_heights(conn: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE transactions SET mined_height = NULL WHERE mined_height = 0",
+        [],
     )
 }
 

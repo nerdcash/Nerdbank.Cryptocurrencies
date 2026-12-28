@@ -1,19 +1,26 @@
-use rusqlite::{Connection, named_params};
-use zcash_client_sqlite::AccountUuid;
+use std::collections::HashMap;
 
-use zcash_client_backend::data_api::{AccountBalance, WalletRead, wallet::ConfirmationsPolicy};
+use rusqlite::{Connection, OptionalExtension, named_params};
+use zcash_client_sqlite::AccountUuid;
+use zip32::Scope;
+
+use zcash_client_backend::data_api::{
+    AccountBalance, IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT, WalletRead,
+    wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight},
+};
 use zcash_primitives::transaction::builder::default_tx_expiry_delta;
 use zcash_primitives::transaction::fees::zip317::{self, FeeRule};
-use zcash_protocol::consensus::{
-    BlockHeight, BranchId, Network, Parameters as _, UPGRADES_IN_ORDER,
+use zcash_protocol::{
+    PoolType, ShieldedPool,
+    consensus::{BlockHeight, BranchId, Network, Parameters as _, UPGRADES_IN_ORDER},
 };
 
 use crate::{
-    backing_store::{Db, wallet_scan_lock},
+    backing_store::{Db, hold_wallet_write_lock, wallet_scan_lock},
     error::Error,
     interop::DbInit,
     sql_statements::{
-        get_birthday_heights_sql, get_unspent_notes_sql,
+        clear_legacy_mempool_heights, get_birthday_heights_sql, get_unspent_notes_sql,
         get_unspent_transparent_by_mined_height_sql,
     },
 };
@@ -132,9 +139,12 @@ pub fn get_user_balances(
     // Scan commits take this lock. Holding it keeps a scan from publishing a new anchor
     // between the note query and the library balance overlay, without reserving the writer.
     let scan_lock = wallet_scan_lock(&db.path)?;
-    let _scan = hold_wallet_scan_lock(&scan_lock);
+    let _scan = hold_wallet_write_lock(&scan_lock);
     let mut conn = Connection::open(&db.path)?;
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
+    // Older mempool rows stored height 0. The backend treats that height as mined, so clear
+    // it before either the local query or the library overlay reads the wallet.
+    clear_legacy_mempool_heights(&conn)?;
     let snapshot = conn.transaction()?;
     let fee_height = BlockHeight::from_u32(query_target_height(&snapshot)?);
     let marginal_fee: u64 = FeeRule::standard()
@@ -145,6 +155,7 @@ pub fn get_user_balances(
     let mut confirmed_shielded_notes = Vec::new();
     let mut transparent_confirmed_income = 0u64;
     let mut transparent_confirmed_dust = 0u64;
+    let mut transparent_unconfirmed_dust = 0u64;
     let trusted_height =
         u32::from(fee_height).saturating_sub(u32::from(confirmations_policy.trusted()));
     // View-only shielded notes are reported from `viewed_value`. The legacy note query
@@ -157,6 +168,11 @@ pub fn get_user_balances(
         .data
         .get_target_and_anchor_heights(confirmations_policy.trusted())?
         .map(|(_, anchor)| anchor);
+    let pool_spendability = if view_only {
+        HashMap::new()
+    } else {
+        shielded_pool_spendability(&snapshot, fee_height, confirmations_policy, trusted_anchor)?
+    };
     // Confirmed rows stay visible while the wallet catches up. The upgraded backend
     // returns no anchor until the policy-depth window is fully scanned, and those
     // funds are not spendable yet, so they belong in the immature buckets.
@@ -177,31 +193,57 @@ pub fn get_user_balances(
             let is_internal = row.get::<_, Option<i64>>("recipient_key_scope")? == Some(1i64); // KeyScope::INTERNAL
             let is_change: bool = row.get("is_change")?;
             let lock_expiry_height: Option<u32> = row.get("lock_expiry_height")?;
+            let tx_trusted = row.get::<_, i64>("trust_status")? != 0;
+            let max_shielding_input_height: Option<u32> = row.get("max_shielding_input_height")?;
+            let shielding_inputs_trusted = row
+                .get::<_, Option<i64>>("min_shielding_input_trust")?
+                .is_none_or(|trust| trust != 0);
+            let commitment_tree_position: Option<i64> = row.get("commitment_tree_position")?;
+            let recipient_key_scope: Option<i64> = row.get("recipient_key_scope")?;
 
             // The backend treats a note or output equal to the marginal fee as uneconomic
             // when classifying that output alone. Legacy transparent account balances apply
             // the cutoff to a grouped sum, which the overlay restores below.
             let is_dust = value <= marginal_fee;
             let is_shielded = output_pool > 1; // sprout is unspendable, but can be upgraded just like transparent.
-            let required_confirmations = if is_internal {
-                u32::from(confirmations_policy.trusted())
+            let confirmations_met = if is_shielded {
+                shielded_confirmations_met(
+                    confirmations_policy,
+                    fee_height,
+                    output_pool,
+                    recipient_key_scope,
+                    mined_height,
+                    tx_trusted,
+                    max_shielding_input_height,
+                    shielding_inputs_trusted,
+                )
             } else {
-                u32::from(confirmations_policy.untrusted())
+                let required_confirmations = if is_internal {
+                    u32::from(confirmations_policy.trusted())
+                } else {
+                    u32::from(confirmations_policy.untrusted())
+                };
+                mined_height.is_some_and(|height| {
+                    height <= u32::from(fee_height).saturating_sub(required_confirmations)
+                })
             };
-            let confirmations_met = mined_height.is_some_and(|height| {
-                height <= u32::from(fee_height).saturating_sub(required_confirmations)
-            });
             let locked = lock_expiry_height.is_some_and(|height| height >= u32::from(fee_height));
-            // The library spends against the trusted anchor only. An untrusted anchor can
-            // exist during catch-up while that trusted anchor is still missing, and a mined
-            // height can be recorded before the block is scanned or the witness is settled.
+            // The library spends against the trusted anchor only. A settled witness height is
+            // not enough: the pruning window, the pool checkpoint, and the witness region
+            // through the anchor must also be scanned.
             let is_spendable = confirmations_met
                 && is_shielded
                 && !locked
-                && trusted_anchor.is_some_and(|anchor| {
-                    scanned_block.is_some_and(|block| block <= anchor.into())
-                })
-                && witness_settled_height.is_some();
+                && match pool_spendability.get(&output_pool) {
+                    Some(pool) => note_spendable_at_anchor(
+                        &snapshot,
+                        pool,
+                        scanned_block,
+                        witness_settled_height,
+                        commitment_tree_position,
+                    )?,
+                    None => false,
+                };
 
             if !is_change && mined_height.is_none() {
                 balances.incoming += value;
@@ -216,6 +258,8 @@ pub fn get_user_balances(
                     if !is_shielded {
                         transparent_confirmed_dust += value;
                     }
+                } else if !is_shielded {
+                    transparent_unconfirmed_dust += value;
                 }
             } else {
                 // Change keeps a spending fee while it is waiting to become spendable.
@@ -295,6 +339,7 @@ pub fn get_user_balances(
             &account_balance,
             transparent_confirmed_income,
             transparent_confirmed_dust,
+            transparent_unconfirmed_dust,
         );
     }
     if view_only {
@@ -364,6 +409,7 @@ fn restore_grouped_transparent_value(
     account_balance: &AccountBalance,
     transparent_confirmed_income: u64,
     transparent_confirmed_dust: u64,
+    transparent_unconfirmed_dust: u64,
 ) {
     let library_transparent_dust = (account_balance
         .unshielded_regular_balance()
@@ -374,28 +420,182 @@ fn restore_grouped_transparent_value(
         + account_balance.pq_balance().uneconomic_value())
     .expect("transparent dust cannot overflow MAX_MONEY")
     .into_u64();
+    // The library uneconomic total includes unconfirmed dust. That amount is not part of
+    // the confirmed transparent value this restoration puts back.
+    let library_confirmed_dust =
+        library_transparent_dust.saturating_sub(transparent_unconfirmed_dust);
     let confirmed = transparent_confirmed_income + transparent_confirmed_dust;
-    let accounted = transparent_confirmed_income + library_transparent_dust;
+    let accounted = transparent_confirmed_income + library_confirmed_dust;
     if confirmed > accounted {
         balances.immature_income += confirmed - accounted;
     }
 }
 
-/// Waits for the wallet scan lock from either a synchronous caller or a multi-thread runtime.
-fn hold_wallet_scan_lock(
-    scan_lock: &std::sync::Arc<tokio::sync::Mutex<()>>,
-) -> tokio::sync::OwnedMutexGuard<()> {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle)
-            if matches!(
-                handle.runtime_flavor(),
-                tokio::runtime::RuntimeFlavor::MultiThread
-            ) =>
-        {
-            tokio::task::block_in_place(|| scan_lock.clone().blocking_lock_owned())
+/// Pool-wide facts the backend requires before any note of that pool is spendable.
+struct PoolSpendability {
+    anchor: Option<u32>,
+    prunable_window_scanned: bool,
+    anchor_available: bool,
+    shard_height: u8,
+    shard_table: &'static str,
+}
+
+fn shielded_pool_spendability(
+    conn: &Connection,
+    target_height: BlockHeight,
+    confirmations_policy: ConfirmationsPolicy,
+    trusted_anchor: Option<BlockHeight>,
+) -> Result<HashMap<u8, PoolSpendability>, Error> {
+    let policy_anchor =
+        u32::from(target_height).saturating_sub(u32::from(confirmations_policy.trusted()));
+    let chain_tip = conn.query_row("SELECT MAX(block_range_end) FROM scan_queue", [], |row| {
+        row.get::<_, Option<u32>>(0)
+    })?;
+    let prunable_window_scanned = match chain_tip {
+        Some(end_exclusive) => {
+            let chain_tip = end_exclusive.saturating_sub(1);
+            let window_lower = chain_tip.saturating_sub(100).saturating_add(1);
+            let upper = policy_anchor.min(chain_tip).saturating_add(1);
+            conn.query_row(
+                "SELECT NOT EXISTS(
+                     SELECT 1 FROM scan_queue
+                     WHERE block_range_start < ?1
+                       AND block_range_end > ?2
+                       AND priority > 10
+                 )",
+                (upper, window_lower),
+                |row| row.get(0),
+            )?
         }
-        _ => scan_lock.clone().blocking_lock_owned(),
+        None => false,
+    };
+    let anchor = trusted_anchor.map(u32::from);
+    let mut pools = HashMap::new();
+    for (pool, shard_height, shard_table, checkpoint_table) in [
+        (
+            2u8,
+            SAPLING_SHARD_HEIGHT,
+            "sapling_tree_shards",
+            "sapling_tree_checkpoints",
+        ),
+        (
+            3u8,
+            ORCHARD_SHARD_HEIGHT,
+            "orchard_tree_shards",
+            "orchard_tree_checkpoints",
+        ),
+        (
+            4u8,
+            IRONWOOD_SHARD_HEIGHT,
+            "ironwood_tree_shards",
+            "ironwood_tree_checkpoints",
+        ),
+    ] {
+        let anchor_available = match anchor {
+            Some(anchor) => conn.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM {checkpoint_table} WHERE checkpoint_id = ?1)"
+                ),
+                [anchor],
+                |row| row.get(0),
+            )?,
+            None => false,
+        };
+        pools.insert(
+            pool,
+            PoolSpendability {
+                anchor,
+                prunable_window_scanned,
+                anchor_available,
+                shard_height,
+                shard_table,
+            },
+        );
     }
+    Ok(pools)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shielded_confirmations_met(
+    confirmations_policy: ConfirmationsPolicy,
+    target_height: BlockHeight,
+    output_pool: u8,
+    recipient_key_scope: Option<i64>,
+    mined_height: Option<u32>,
+    tx_trusted: bool,
+    max_shielding_input_height: Option<u32>,
+    shielding_inputs_trusted: bool,
+) -> bool {
+    let protocol = match output_pool {
+        2 => ShieldedPool::Sapling,
+        3 => ShieldedPool::Orchard,
+        4 => ShieldedPool::Ironwood,
+        _ => return false,
+    };
+    let scope = match recipient_key_scope {
+        Some(0) => Some(Scope::External),
+        Some(1) => Some(Scope::Internal),
+        _ => None,
+    };
+    confirmations_policy.confirmations_until_spendable(
+        TargetHeight::from(target_height),
+        SpendPurpose::Payment,
+        PoolType::Shielded(protocol),
+        scope,
+        mined_height.map(BlockHeight::from_u32),
+        tx_trusted,
+        false,
+        max_shielding_input_height.map(BlockHeight::from_u32),
+        shielding_inputs_trusted,
+    ) == 0
+}
+
+fn note_spendable_at_anchor(
+    conn: &Connection,
+    pool: &PoolSpendability,
+    scanned_block: Option<u32>,
+    witness_settled_height: Option<u32>,
+    commitment_tree_position: Option<i64>,
+) -> Result<bool, Error> {
+    let (Some(anchor), Some(settled), Some(block)) =
+        (pool.anchor, witness_settled_height, scanned_block)
+    else {
+        return Ok(false);
+    };
+    if !pool.prunable_window_scanned || !pool.anchor_available || block > anchor {
+        return Ok(false);
+    }
+    let shard_end = match commitment_tree_position {
+        Some(position) => {
+            let shard_index = position >> pool.shard_height;
+            conn.query_row(
+                &format!(
+                    "SELECT subtree_end_height FROM {} WHERE shard_index = ?1",
+                    pool.shard_table
+                ),
+                [shard_index],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten()
+        }
+        None => None,
+    };
+    let region_end = shard_end.map_or(anchor, |end| end.min(anchor));
+    if settled >= region_end {
+        return Ok(true);
+    }
+    let gap = conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM scan_queue
+             WHERE priority > 10
+               AND block_range_end > ?1
+               AND block_range_start <= ?2
+         )",
+        (settled.saturating_add(1), region_end),
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(!gap)
 }
 
 /// Classifies unspent transparent outputs without a shielded anchor.
@@ -417,12 +617,45 @@ fn add_view_only_transparent_outputs(
         ":account_uuid": account_uuid.expose_uuid(),
         ":target_height": target_height,
     })?;
+    let mut confirmed_groups: HashMap<(Option<u32>, i64, bool, bool, i64), u64> = HashMap::new();
+    let mut confirmed_pq = Vec::new();
     while let Some(row) = rows.next()? {
         let mined_height: Option<u32> = row.get(0)?;
         let value = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| {
             Error::InvalidArgument("Transparent output value is negative.".to_string())
         })?;
-        note_transparent_output(balances, mined_height, value, marginal_fee);
+        if mined_height.is_none() {
+            note_transparent_output(balances, mined_height, value, marginal_fee);
+            continue;
+        }
+        let lock_expiry_height: Option<u32> = row.get(2)?;
+        let coin_kind: i64 = row.get(3)?;
+        let is_coinbase: bool = row.get(4)?;
+        let is_mature: bool = row.get(5)?;
+        let trust_status: i64 = row.get(6)?;
+        if coin_kind == 1 {
+            confirmed_pq.push(value);
+        } else {
+            *confirmed_groups
+                .entry((
+                    lock_expiry_height,
+                    coin_kind,
+                    is_coinbase,
+                    is_mature,
+                    trust_status,
+                ))
+                .or_insert(0) += value;
+        }
+    }
+    for value in confirmed_pq {
+        note_transparent_output(balances, Some(0), value, marginal_fee);
+    }
+    for value in confirmed_groups.into_values() {
+        if value <= marginal_fee {
+            balances.dust += value;
+        } else {
+            balances.immature_income += value;
+        }
     }
     Ok(())
 }
@@ -1274,8 +1507,10 @@ mod tests {
             &mut balances,
         )
         .unwrap();
-        assert_eq!(balances.immature_income, 25_000_000);
-        assert_eq!(balances.dust, 1_000);
+        // The confirmed 25,000,000 and 1,000 outputs share one legacy balance group, so the
+        // backend classifies their sum as economic rather than treating the smaller output as dust.
+        assert_eq!(balances.immature_income, 25_001_000);
+        assert_eq!(balances.dust, 0);
         assert_eq!(balances.incoming, 4_000_000);
         assert_eq!(balances.incoming_dust, 0);
     }
@@ -1693,5 +1928,373 @@ mod tests {
         assert_eq!(balances.spendable, 8_000_000);
         assert_eq!(balances.immature_income, 25_000_000);
         assert_eq!(balances.immature_change, 0);
+    }
+
+    /// A legacy mempool change row stored at height 0 stays visible after the overlay.
+    #[test]
+    fn spending_balance_keeps_height_zero_change_visible() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10)",
+            [],
+        )
+        .unwrap();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let tx_id: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, mined_height, expiry_height, min_observed_height)
+                 VALUES (?1, 0, 200, 0) RETURNING id_tx",
+                [vec![0xa2; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO orchard_received_notes
+                (transaction_id, action_index, account_id, diversifier, value,
+                 rho, rseed, is_change, memo, recipient_key_scope)
+             VALUES (?1, 0, ?2, zeroblob(11), 25000000, zeroblob(32), zeroblob(32), 1, X'F6', 1)",
+            (tx_id, account_row),
+        )
+        .unwrap();
+        drop(conn);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.spendable, 0);
+        assert_eq!(balances.immature_change, 25_000_000);
+        assert!(
+            balances.spendable + balances.immature_change + balances.immature_income
+                >= balances.minimum_fees
+        );
+    }
+
+    /// Confirmed marginal-fee outputs stay visible when an unconfirmed dust receipt is also present.
+    #[test]
+    fn spending_balance_keeps_grouped_outputs_beside_unconfirmed_dust() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10)",
+            [],
+        )
+        .unwrap();
+        let marginal_fee: u64 = FeeRule::standard()
+            .marginal_fee(&network, BlockHeight::from_u32(100))
+            .into();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (address_id, address): (i64, String) = conn
+            .query_row(
+                "SELECT id, address FROM addresses WHERE account_id = ?1 LIMIT 1",
+                [account_row],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let confirmed_tx: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, mined_height, min_observed_height)
+                 VALUES (?1, 10, 10) RETURNING id_tx",
+                [vec![0x72; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for output_index in 0..2 {
+            conn.execute(
+                "INSERT INTO transparent_received_outputs
+                    (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+                 VALUES (?1, ?2, ?3, ?4, X'51', ?5, ?6)",
+                (
+                    confirmed_tx,
+                    output_index,
+                    account_row,
+                    &address,
+                    marginal_fee as i64,
+                    address_id,
+                ),
+            )
+            .unwrap();
+        }
+        let unconfirmed_tx: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, expiry_height, min_observed_height)
+                 VALUES (?1, 200, 90) RETURNING id_tx",
+                [vec![0x73; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transparent_received_outputs
+                (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+             VALUES (?1, 0, ?2, ?3, X'51', 1000, ?4)",
+            (unconfirmed_tx, account_row, &address, address_id),
+        )
+        .unwrap();
+        drop(conn);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.immature_income, 2 * marginal_fee);
+        assert_eq!(balances.incoming, 1000);
+    }
+
+    /// A settled witness does not make a note spendable while a scan gap remains below the anchor.
+    #[test]
+    fn spending_balance_keeps_note_immature_when_witness_region_has_a_gap() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{
+            Account as _, AccountBirthday, WalletRead, WalletWrite,
+        };
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        // The pruning window sits near the tip. A gap below that window can leave the anchor
+        // available while the note's witness region is still unscanned.
+        conn.execute_batch(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 60, 10);
+             INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (60, 90, 20);
+             INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (90, 301, 10);
+             INSERT INTO sapling_tree_checkpoints (checkpoint_id) VALUES (298);
+             INSERT INTO orchard_tree_checkpoints (checkpoint_id) VALUES (298);
+             INSERT INTO ironwood_tree_checkpoints (checkpoint_id) VALUES (298);
+             INSERT INTO blocks (height, hash, time, sapling_tree)
+             VALUES (10, zeroblob(32), 1000, X'000000');",
+        )
+        .unwrap();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let tx_id: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, block, mined_height, min_observed_height)
+                 VALUES (?1, 10, 10, 10) RETURNING id_tx",
+                [vec![0xc1; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO orchard_received_notes
+                (transaction_id, action_index, account_id, diversifier, value,
+                 rho, rseed, is_change, memo, recipient_key_scope, witness_settled_height)
+             VALUES (?1, 0, ?2, zeroblob(11), 25000000, zeroblob(32), zeroblob(32), 0, X'F6', 0, 50)",
+            (tx_id, account_row),
+        )
+        .unwrap();
+        drop(conn);
+
+        let policy = ConfirmationsPolicy::default();
+        assert_eq!(
+            db.data
+                .get_target_and_anchor_heights(policy.trusted())
+                .unwrap()
+                .map(|(_, anchor)| u32::from(anchor)),
+            Some(298)
+        );
+        let snapshot = db
+            .data
+            .get_wallet_snapshot(policy)
+            .unwrap()
+            .expect("spending wallet snapshot");
+        let account_balance = snapshot
+            .account_balances()
+            .get(&account.id())
+            .expect("account balance");
+        assert_eq!(account_balance.spendable_value().into_u64(), 0);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(balances.spendable, 0);
+        assert_eq!(balances.immature_income, 25_000_000);
+        assert!(
+            balances.spendable + balances.immature_change + balances.immature_income
+                >= balances.minimum_fees
+        );
+    }
+
+    /// An internal shielding note waits for its transparent inputs, not only the shielding height.
+    #[test]
+    fn spending_balance_waits_for_untrusted_shielding_inputs() {
+        use secrecy::SecretVec;
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        use crate::interop::DbInit;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(&db.path).unwrap();
+        conn.execute("DELETE FROM scan_queue", []).unwrap();
+        conn.execute_batch(
+            "INSERT INTO scan_queue (block_range_start, block_range_end, priority) VALUES (1, 100, 10);
+             INSERT INTO sapling_tree_checkpoints (checkpoint_id) VALUES (97);
+             INSERT INTO orchard_tree_checkpoints (checkpoint_id) VALUES (97);
+             INSERT INTO ironwood_tree_checkpoints (checkpoint_id) VALUES (97);
+             INSERT INTO blocks (height, hash, time, sapling_tree)
+             VALUES (90, zeroblob(32), 1000, X'000000');",
+        )
+        .unwrap();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (address_id, address): (i64, String) = conn
+            .query_row(
+                "SELECT id, address FROM addresses WHERE account_id = ?1 LIMIT 1",
+                [account_row],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let input_tx: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, mined_height, min_observed_height, trust_status)
+                 VALUES (?1, 95, 95, 0) RETURNING id_tx",
+                [vec![0xd1; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let output_id: i64 = conn
+            .query_row(
+                "INSERT INTO transparent_received_outputs
+                    (transaction_id, output_index, account_id, address, script, value_zat, address_id)
+                 VALUES (?1, 0, ?2, ?3, X'51', 30000000, ?4) RETURNING id",
+                (input_tx, account_row, &address, address_id),
+                |row| row.get(0),
+            )
+            .unwrap();
+        let shield_tx: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, block, mined_height, min_observed_height, trust_status)
+                 VALUES (?1, 90, 90, 90, 0) RETURNING id_tx",
+                [vec![0xd2; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transparent_received_output_spends
+                (transparent_received_output_id, transaction_id) VALUES (?1, ?2)",
+            (output_id, shield_tx),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO orchard_received_notes
+                (transaction_id, action_index, account_id, diversifier, value,
+                 rho, rseed, is_change, memo, recipient_key_scope, witness_settled_height)
+             VALUES (?1, 0, ?2, zeroblob(11), 25000000, zeroblob(32), zeroblob(32), 1, X'F6', 1, 97)",
+            (shield_tx, account_row),
+        )
+        .unwrap();
+        drop(conn);
+
+        let balances = get_user_balances(
+            &DbInit {
+                data_file: data_file.into_os_string().into_string().unwrap(),
+                network: network.into(),
+            },
+            &account.id(),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(balances.spendable, 0);
+        assert_eq!(balances.immature_change, 25_000_000);
     }
 }

@@ -39,7 +39,7 @@ use crate::{block_source::BlockCache, error::Error, sync_timing::SyncTiming};
 static WALLET_SCAN_LOCKS: LazyLock<StdMutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
-/// Lock that serializes one scan commit of `path` with a spending-key upgrade.
+/// Lock that serializes wallet writes of `path` with balance reads and spending-key upgrades.
 ///
 /// The key is the canonical path, so a relative path, an absolute path, and a symlink
 /// to the same wallet file share one mutex. Fails if `path` cannot be resolved.
@@ -50,6 +50,23 @@ pub(crate) fn wallet_scan_lock(path: &Path) -> Result<Arc<Mutex<()>>, Error> {
         .entry(canonical)
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone())
+}
+
+/// Waits for the wallet write lock from either a synchronous caller or a multi-thread runtime.
+pub(crate) fn hold_wallet_write_lock(
+    scan_lock: &Arc<Mutex<()>>,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle)
+            if matches!(
+                handle.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+            ) =>
+        {
+            tokio::task::block_in_place(|| scan_lock.clone().blocking_lock_owned())
+        }
+        _ => scan_lock.clone().blocking_lock_owned(),
+    }
 }
 
 /// Operating-system RNG stored on [`WalletDb`].
@@ -450,6 +467,10 @@ fn get_db_internal<P: AsRef<Path>>(
     if init {
         init_wallet_db(&mut data, None)?;
     }
+
+    // Height 0 is the legacy mempool marker. The upgraded backend treats it as mined.
+    let conn = Connection::open(&path)?;
+    crate::sql_statements::clear_legacy_mempool_heights(&conn)?;
 
     Ok(Db {
         data,

@@ -22,7 +22,7 @@ use zcash_primitives::transaction::TxId;
 use zcash_protocol::{consensus::Network, memo::MemoBytes, value::Zatoshis};
 
 use crate::{
-    backing_store::{Db, WalletRng},
+    backing_store::{Db, WalletRng, hold_wallet_write_lock, wallet_scan_lock},
     error::Error,
     grpc::get_client,
     interop::TransactionSendDetail,
@@ -100,6 +100,8 @@ pub async fn send_transaction<P: AsRef<Path>>(
     )?;
 
     let prover = get_prover()?;
+    let write_lock = wallet_scan_lock(&db.path)?;
+    let _writes = hold_wallet_write_lock(&write_lock);
     let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
         &mut db.data,
         &network,

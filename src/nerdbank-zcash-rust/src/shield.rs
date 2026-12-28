@@ -4,7 +4,7 @@ use crate::interop::{DbInit, TransparentNote};
 use crate::sql_statements::GET_UNSPENT_TRANSPARENT_NOTES;
 use crate::util::zip317_helper;
 use crate::{
-    backing_store::{Db, WalletRng},
+    backing_store::{Db, WalletRng, hold_wallet_write_lock, wallet_scan_lock},
     error::Error,
     prover::get_prover,
     send::{SendTransactionResult, transmit_transaction},
@@ -96,6 +96,8 @@ pub async fn shield_funds<P: AsRef<Path>>(
 
     let prover = get_prover()?;
 
+    let write_lock = wallet_scan_lock(&db.path)?;
+    let _writes = hold_wallet_write_lock(&write_lock);
     let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
         &mut db.data,
         &network,

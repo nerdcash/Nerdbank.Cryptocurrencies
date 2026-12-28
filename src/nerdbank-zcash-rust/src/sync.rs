@@ -55,7 +55,7 @@ use zcash_protocol::{
 };
 
 use crate::{
-    backing_store::{Db, WalletRng, wallet_scan_lock},
+    backing_store::{Db, WalletRng, hold_wallet_write_lock, wallet_scan_lock},
     block_source::BlockCacheError,
     blockrange::BlockRange,
     error::Error,
@@ -197,7 +197,10 @@ async fn sync_scoped<P: AsRef<Path>>(
         .map_err(|e| Error::Internal(format!("Invalid block height: {e}")))?;
 
         // 4) Notify the wallet of the updated chain tip.
-        db.data.update_chain_tip(status.tip_height.into())?;
+        {
+            let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
+            db.data.update_chain_tip(status.tip_height.into())?;
+        }
 
         fn report_new_transactions<P: AsRef<Path>>(
             txids: Vec<TxId>,
@@ -466,6 +469,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                             },
                         );
                         info!("Got status {:?}", status);
+                        let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                         db.data.set_transaction_status(*txid, status)?;
                     }
                     TransactionDataRequest::Enhancement(txid) => {
@@ -480,6 +484,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                         {
                             None => {
                                 info!("Txid not recognized {:?}", txid);
+                                let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                                 db.data.set_transaction_status(
                                     *txid,
                                     TransactionStatus::TxidNotRecognized,
@@ -490,6 +495,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                                     "Enhancing tx {:?} with mined height {:?}",
                                     txid, mined_height
                                 );
+                                let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                                 decrypt_and_store_transaction(
                                     &state.network,
                                     &mut db.data,
@@ -530,6 +536,7 @@ async fn sync_scoped<P: AsRef<Path>>(
                                         address,
                                         mined_height
                                     );
+                                    let _writes = wallet_scan_lock(&db.path)?.lock_owned().await;
                                     decrypt_and_store_transaction(
                                         &state.network,
                                         &mut db.data,
@@ -872,6 +879,8 @@ async fn download_full_shielded_transactions<P: AsRef<Path> + Clone>(
     // Fetches overlap. Decrypt-and-store stays in txid order so a failure still leaves the
     // same prefix of transactions that a sequential loop would have committed.
     apply_in_order_bounded(fetches, RPC_CONCURRENCY, |(_txid, tx, height)| {
+        let write_lock = wallet_scan_lock(&db.path)?;
+        let _writes = hold_wallet_write_lock(&write_lock);
         decrypt_and_store_transaction(&network, &mut db.data, &tx, Some(height))?;
         Ok(())
     })
@@ -1062,6 +1071,8 @@ fn store_transparent_transactions(
     range: &BlockRange,
     raw_transactions: Vec<RawTransaction>,
 ) -> Result<Vec<TxId>, Error> {
+    let write_lock = wallet_scan_lock(&db.path)?;
+    let _writes = hold_wallet_write_lock(&write_lock);
     let mut txids = Vec::new();
     for rawtx in raw_transactions {
         let height = BlockHeight::from_u32(rawtx.height as u32);
@@ -1732,6 +1743,7 @@ async fn watch_mempool<P: AsRef<Path>>(
                 .ok()
                 .filter(|height| *height > 0)
                 .map(BlockHeight::from_u32);
+            let _writes = wallet_scan_lock(data_file.as_ref())?.lock_owned().await;
             decrypt_and_store_transaction(network, &mut db.data, &tx, mined_height)?;
 
             let mempool_range = Range {
@@ -1895,10 +1907,7 @@ pub(crate) fn get_transactions(
             let mut tx = crate::interop::Transaction {
                 account_id: account_uuid.expose_uuid().as_bytes().to_vec(),
                 txid: row.get::<_, Vec<u8>>("txid")?,
-                mined_height: match row.get("mined_height")? {
-                    0 => None, // the db records unmined transactions with a height of 0.
-                    h => Some(h),
-                },
+                mined_height: crate::sql_statements::decode_mined_height(row.get("mined_height")?),
                 expired_unmined: row
                     .get::<_, Option<bool>>("expired_unmined")?
                     .unwrap_or(false),
@@ -2740,6 +2749,57 @@ mod tests {
         let txs =
             get_transactions(&mut setup.db, &mut conn, &setup.network, None, None, None).unwrap();
         assert_eq!(txs.len(), 0);
+    }
+
+    /// An unmined receipt stored with a NULL mined height can still be read from history.
+    #[test]
+    fn history_reads_unmined_receipt_with_null_mined_height() {
+        use zcash_client_backend::data_api::{Account as _, AccountBirthday, WalletWrite};
+        use zcash_primitives::block::BlockHash;
+
+        let network = Network::TestNetwork;
+        let wallet_dir = testdir::testdir!();
+        let data_file = wallet_dir.join("wallet.sqlite");
+        let mut db = Db::init(&data_file, network).unwrap();
+        let seed = secrecy::SecretVec::new(vec![0x5a; 64]);
+        let birthday =
+            AccountBirthday::from_viewing_parts(BlockHeight::from_u32(1), BlockHash([0; 32]), None);
+        let (account, _) = db
+            .data
+            .import_account_hd("spend", &seed, zip32::AccountId::ZERO, &birthday, None)
+            .unwrap();
+
+        let conn = Connection::open(&data_file).unwrap();
+        let account_row: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE uuid = ?1",
+                [account.id().expose_uuid()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let tx_id: i64 = conn
+            .query_row(
+                "INSERT INTO transactions (txid, expiry_height, min_observed_height)
+                 VALUES (?1, 200, 90) RETURNING id_tx",
+                [vec![0xe1; 32]],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO orchard_received_notes
+                (transaction_id, action_index, account_id, diversifier, value,
+                 rho, rseed, is_change, memo, recipient_key_scope)
+             VALUES (?1, 0, ?2, zeroblob(11), 25000000, zeroblob(32), zeroblob(32), 0, X'F6', 0)",
+            (tx_id, account_row),
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut conn = Connection::open(&data_file).unwrap();
+        let txs =
+            get_transactions(&mut db, &mut conn, &network, Some(account.id()), None, None).unwrap();
+        assert_eq!(txs.len(), 1);
+        assert_eq!(txs[0].mined_height, None);
     }
 
     #[tokio_shared_rt::test(flavor = "multi_thread")]

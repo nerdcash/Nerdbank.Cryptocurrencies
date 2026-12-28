@@ -171,10 +171,9 @@ pub(crate) fn get_incoming_payments(
                 let mut tx = Transaction {
                     account_id: account_uuid.expose_uuid().as_bytes().to_vec(),
                     txid: row.get::<_, Vec<u8>>("txid")?,
-                    mined_height: match row.get("mined_height")? {
-                        0 => None,
-                        h => Some(h),
-                    },
+                    mined_height: crate::sql_statements::decode_mined_height(
+                        row.get("mined_height")?,
+                    ),
                     expired_unmined: row
                         .get::<_, Option<bool>>("expired_unmined")?
                         .unwrap_or(false),
