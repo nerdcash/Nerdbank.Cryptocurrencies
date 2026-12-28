@@ -177,6 +177,18 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>Nenhum memo pode ser fornecido quando o destinatário é um endereço transparente.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>Este endereço unificado contém o mesmo código de tipo mais de uma vez.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>Um endereço unificado não deve conter recetores transparentes P2PKH e P2SH em simultâneo.</value>
+  </data>
+  <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
+    <value>Um endereço unificado com um destinatário transparente pós-quântico só pode conter também um destinatário Orchard.</value>
+  </data>
+  <data name="PqReceiverInvalidLength" xml:space="preserve">
+    <value>Um destinatário transparente pós-quântico deve ter exatamente {length} bytes.</value>
+  </data>
   <data name="MixingNetworksInUANotAllowed" xml:space="preserve">
     <value>Todos os destinatários devem ser da mesma rede Zcash.</value>
   </data>
@@ -209,6 +221,15 @@
   </data>
   <data name="UnrecognizedScheme" xml:space="preserve">
     <value>Esperado o esquema '{expected}', mas encontrado '{actual}' em vez disso.</value>
+  </data>
+  <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
+    <value>Um endereço unificado somente protegido da revisão 2 não deve conter destinatários transparentes.</value>
+  </data>
+  <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
+    <value>Este endereço unificado deve conter pelo menos um destinatário protegido.</value>
+  </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>Este endereço unificado contém códigos de tipo que não estão em ordem ascendente.</value>
   </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Versão de transação não suportada {version}.</value>

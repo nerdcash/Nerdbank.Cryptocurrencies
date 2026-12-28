@@ -619,6 +619,7 @@ public partial class LightWalletClient : IDisposable
 			{
 				uniffi.LightWallet.Pool.Transparent when ua.GetPoolReceiver<TransparentP2PKHReceiver>() is { } p2pkh => new TransparentP2PKHAddress(p2pkh, recipient.Network),
 				uniffi.LightWallet.Pool.Transparent when ua.GetPoolReceiver<TransparentP2SHReceiver>() is { } p2sh => new TransparentP2SHAddress(p2sh, recipient.Network),
+				uniffi.LightWallet.Pool.Transparent when ua.GetPoolReceiver<TransparentPqReceiver>() is { } pq => new TransparentPqAddress(pq, recipient.Network),
 				uniffi.LightWallet.Pool.Sapling => new SaplingAddress(recipient.GetPoolReceiver<SaplingReceiver>() ?? throw new ArgumentException(), recipient.Network),
 				uniffi.LightWallet.Pool.Orchard or uniffi.LightWallet.Pool.Ironwood => new OrchardAddress(recipient.GetPoolReceiver<OrchardReceiver>() ?? throw new ArgumentException(), recipient.Network),
 				_ => throw new NotSupportedException(),
@@ -629,7 +630,9 @@ public partial class LightWalletClient : IDisposable
 		return d.pool switch
 		{
 			uniffi.LightWallet.Pool.Ironwood => item with { Pool = Pool.Ironwood },
-			uniffi.LightWallet.Pool.Transparent or uniffi.LightWallet.Pool.Sapling or uniffi.LightWallet.Pool.Orchard => item,
+			uniffi.LightWallet.Pool.Transparent => item with { Pool = Pool.Transparent },
+			uniffi.LightWallet.Pool.Sapling => item with { Pool = Pool.Sapling },
+			uniffi.LightWallet.Pool.Orchard => item with { Pool = Pool.Orchard },
 			_ => throw new NotSupportedException(),
 		};
 	}

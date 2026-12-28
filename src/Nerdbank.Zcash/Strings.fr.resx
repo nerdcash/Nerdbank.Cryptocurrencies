@@ -177,6 +177,18 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>Aucun mémo ne peut être fourni lorsque le destinataire est une adresse transparente.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>Cette adresse unifiée contient le même code de type plus d'une fois.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>Une adresse unifiée ne doit pas contenir à la fois des destinataires transparents P2PKH et P2SH.</value>
+  </data>
+  <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
+    <value>Une adresse unifiée avec un destinataire transparent post-quantique ne peut contenir en plus qu'un destinataire Orchard.</value>
+  </data>
+  <data name="PqReceiverInvalidLength" xml:space="preserve">
+    <value>Un destinataire transparent post-quantique doit contenir exactement {length} octets.</value>
+  </data>
   <data name="MixingNetworksInUANotAllowed" xml:space="preserve">
     <value>Tous les destinataires doivent provenir du même réseau Zcash.</value>
   </data>
@@ -209,6 +221,15 @@
   </data>
   <data name="UnrecognizedScheme" xml:space="preserve">
     <value>Le schéma '{expected}' attendu n'a pas été trouvé, à la place '{actual}' a été trouvé.</value>
+  </data>
+  <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
+    <value>Une adresse unifiée de révision 2 réservée aux fonds protégés ne doit pas contenir de destinataires transparents.</value>
+  </data>
+  <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
+    <value>Cette adresse unifiée doit contenir au moins un destinataire protégé.</value>
+  </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>Cette adresse unifiée contient des codes de type qui ne sont pas en ordre croissant.</value>
   </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>Version de transaction non prise en charge {version}.</value>

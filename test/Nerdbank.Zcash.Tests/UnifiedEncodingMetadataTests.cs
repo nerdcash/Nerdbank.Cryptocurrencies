@@ -13,6 +13,25 @@ public class UnifiedEncodingMetadataTests
 			ExpirationDate = msPrecision,
 		};
 		Assert.Equal(secondPrecision, metadata.ExpirationDate);
+		Assert.Equal((ulong)secondPrecision.ToUnixTimeSeconds(), metadata.ExpirationTimeSeconds);
+	}
+
+	[Test]
+	[Arguments(253402300799UL)]
+	[Arguments(253402300800UL)]
+	[Arguments(ulong.MaxValue)]
+	public void ExpirationTimeSeconds_PreservesFullUnsignedRange(ulong seconds)
+	{
+		UnifiedEncodingMetadata metadata = new() { ExpirationTimeSeconds = seconds };
+		Assert.Equal(seconds, metadata.ExpirationTimeSeconds);
+		if (seconds <= 253402300799UL)
+		{
+			Assert.Equal(DateTimeOffset.FromUnixTimeSeconds((long)seconds), metadata.ExpirationDate);
+		}
+		else
+		{
+			Assert.Null(metadata.ExpirationDate);
+		}
 	}
 
 	[Test]

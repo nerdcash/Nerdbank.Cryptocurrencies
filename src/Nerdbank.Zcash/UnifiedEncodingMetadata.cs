@@ -13,12 +13,51 @@ public record UnifiedEncodingMetadata
 	/// </summary>
 	public static readonly UnifiedEncodingMetadata Default = new();
 
-	private DateTimeOffset? expirationDate;
+	/// <summary>
+	/// The maximum Unix time, in seconds, that <see cref="DateTimeOffset"/> can represent.
+	/// </summary>
+	private const ulong MaxExpirationUnixTimeSeconds = 253402300799;
+
+	private ulong? expirationTimeSeconds;
+
+	/// <summary>
+	/// Gets the Address Expiry Time as Unix seconds.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// ZIP-316 stores this value as an unsigned 64-bit integer, including timestamps that
+	/// <see cref="DateTimeOffset"/> cannot represent.
+	/// </para>
+	/// <para>
+	/// When applied to a viewing key, using this key after its expiration is allowed,
+	/// but this value must flow to any other keys or addresses derived from this key.
+	/// </para>
+	/// <para>
+	/// When applied to an address, transactions that send to this address
+	/// must be set to expire on a block height expected to be mined no later than
+	/// 24 hours within the time specified by this property.
+	/// </para>
+	/// <para>
+	/// When this and <see cref="ExpirationHeight"/> are both set, both must be honored.
+	/// </para>
+	/// </remarks>
+	/// <devremarks>
+	/// This value is associated with <see cref="UnifiedTypeCodes.ExpirationByUnixTimeTypeCode"/>.
+	/// </devremarks>
+	public ulong? ExpirationTimeSeconds
+	{
+		get => this.expirationTimeSeconds;
+		init => this.expirationTimeSeconds = value;
+	}
 
 	/// <summary>
 	/// Gets the date after which an address this value is applied to expires.
 	/// </summary>
 	/// <remarks>
+	/// <para>
+	/// This property returns <see langword="null"/> when <see cref="ExpirationTimeSeconds"/> is absent
+	/// or is outside the range that <see cref="DateTimeOffset"/> can represent.
+	/// </para>
 	/// <para>
 	/// When applied to a viewing key, using this key after its expiration is allowed,
 	/// but this value must flow to any other keys or addresses derived from this key.
@@ -37,8 +76,10 @@ public record UnifiedEncodingMetadata
 	/// </devremarks>
 	public DateTimeOffset? ExpirationDate
 	{
-		get => this.expirationDate;
-		init => this.expirationDate = value is null ? null : DateTimeOffset.FromUnixTimeSeconds(value.Value.ToUnixTimeSeconds());
+		get => this.expirationTimeSeconds is ulong seconds && seconds <= MaxExpirationUnixTimeSeconds
+			? DateTimeOffset.FromUnixTimeSeconds((long)seconds)
+			: null;
+		init => this.expirationTimeSeconds = value is null ? null : checked((ulong)value.Value.ToUnixTimeSeconds());
 	}
 
 	/// <summary>
@@ -70,21 +111,43 @@ public record UnifiedEncodingMetadata
 	/// <summary>
 	/// Gets a value indicating whether this metadata has any must-understand metadata.
 	/// </summary>
-	internal bool HasMustUnderstandMetadata => this.ExpirationDate.HasValue || this.ExpirationHeight.HasValue;
+	internal bool HasMustUnderstandMetadata => this.ExpirationTimeSeconds.HasValue || this.ExpirationHeight.HasValue;
 
 	/// <summary>
-	/// Decodes a value for <see cref="ExpirationDate"/> from its unified encoding.
+	/// Tries to decode a value for <see cref="ExpirationTimeSeconds"/> from its unified encoding.
 	/// </summary>
-	/// <param name="span">The 8 byte buffer to decode.</param>
-	/// <returns>The value to use for <see cref="ExpirationDate"/>.</returns>
-	internal static DateTimeOffset DecodeExpirationDate(ReadOnlySpan<byte> span) => DateTimeOffset.FromUnixTimeSeconds(checked((long)BitUtilities.ReadUInt64LE(span)));
+	/// <param name="span">The encoded metadata payload.</param>
+	/// <param name="expirationTimeSeconds">Receives the decoded Unix time when the payload is valid.</param>
+	/// <returns><see langword="true"/> if <paramref name="span"/> is a valid 8-byte expiry time; otherwise <see langword="false"/>.</returns>
+	internal static bool TryDecodeExpirationTimeSeconds(ReadOnlySpan<byte> span, out ulong expirationTimeSeconds)
+	{
+		if (span.Length != 8)
+		{
+			expirationTimeSeconds = 0;
+			return false;
+		}
+
+		expirationTimeSeconds = BitUtilities.ReadUInt64LE(span);
+		return true;
+	}
 
 	/// <summary>
-	/// Decodes a value for <see cref="ExpirationHeight"/> from its unified encoding.
+	/// Tries to decode a value for <see cref="ExpirationHeight"/> from its unified encoding.
 	/// </summary>
-	/// <param name="span">The 4 byte buffer to decode.</param>
-	/// <returns>The value to use for <see cref="ExpirationHeight"/>.</returns>
-	internal static uint DecodeExpirationHeight(ReadOnlySpan<byte> span) => BitUtilities.ReadUInt32LE(span);
+	/// <param name="span">The encoded metadata payload.</param>
+	/// <param name="expirationHeight">Receives the decoded expiration height when the payload is valid.</param>
+	/// <returns><see langword="true"/> if <paramref name="span"/> is a valid 4-byte expiry height; otherwise <see langword="false"/>.</returns>
+	internal static bool TryDecodeExpirationHeight(ReadOnlySpan<byte> span, out uint expirationHeight)
+	{
+		if (span.Length != 4)
+		{
+			expirationHeight = 0;
+			return false;
+		}
+
+		expirationHeight = BitUtilities.ReadUInt32LE(span);
+		return true;
+	}
 
 	/// <summary>
 	/// Gets the unified elements that represent this metadata.
@@ -92,10 +155,10 @@ public record UnifiedEncodingMetadata
 	/// <returns>A sequence of elements.</returns>
 	internal IEnumerable<IUnifiedEncodingElement> GetElements()
 	{
-		if (this.ExpirationDate.HasValue)
+		if (this.ExpirationTimeSeconds.HasValue)
 		{
 			byte[] data = new byte[8];
-			BitUtilities.WriteLE(checked((ulong)this.ExpirationDate.Value.ToUnixTimeSeconds()), data);
+			BitUtilities.WriteLE(this.ExpirationTimeSeconds.Value, data);
 			yield return new Element
 			{
 				UnifiedTypeCode = UnifiedTypeCodes.ExpirationByUnixTimeTypeCode,

@@ -43,62 +43,89 @@ internal static class UnifiedEncoding
 	{
 		Requires.NotNull(elements);
 
-		SortedDictionary<byte, ArraySegment<byte>> encodingByTypeCode = new();
+		List<(uint TypeCode, ReadOnlyMemory<byte> Data)> items = new();
+		foreach (IUnifiedEncodingElement element in elements.Concat(metadata.GetElements()))
+		{
+			byte[] buffer = new byte[element.UnifiedDataLength];
+			int length = element.WriteUnifiedData(buffer);
+			items.Add((element.UnifiedTypeCode, buffer.AsMemory(0, length)));
+		}
+
+		return EncodeItems(humanReadablePart, items);
+	}
+
+	/// <summary>
+	/// Creates a unified address or viewing key from raw typecodes and payloads.
+	/// </summary>
+	/// <param name="humanReadablePart">The human readable part for the string.</param>
+	/// <param name="items">The items to include. Typecodes are encoded as CompactSize values.</param>
+	/// <returns>The unified encoding.</returns>
+	internal static string EncodeItems(string humanReadablePart, IEnumerable<(uint TypeCode, ReadOnlyMemory<byte> Data)> items)
+	{
+		Requires.NotNull(humanReadablePart);
+		Requires.NotNull(items);
+
+		SortedDictionary<uint, ReadOnlyMemory<byte>> encodingByTypeCode = new();
+		foreach ((uint typeCode, ReadOnlyMemory<byte> data) in items)
+		{
+			if (!encodingByTypeCode.TryAdd(typeCode, data))
+			{
+				throw new ArgumentException($"Only one element per type code is allowed, but two with typecode {typeCode} were included.", nameof(items));
+			}
+		}
+
+		Requires.Argument(encodingByTypeCode.Count > 0, nameof(items), "At least one element is required, but the sequence was empty.");
+
+		int totalLength = PaddingLength;
+		foreach (KeyValuePair<uint, ReadOnlyMemory<byte>> item in encodingByTypeCode)
+		{
+			totalLength += CompactSize.GetEncodedLength(item.Key);
+			totalLength += CompactSize.GetEncodedLength((ulong)item.Value.Length);
+			totalLength += item.Value.Length;
+		}
+
 		byte[]? unifiedBytesSharedArray = null;
 		try
 		{
-			int totalLength = PaddingLength;
-
-			// Add core elements.
-			foreach (IUnifiedEncodingElement element in elements.Concat(metadata.GetElements()))
-			{
-				byte typeCode = element.UnifiedTypeCode;
-				byte[] buffer = ArrayPool<byte>.Shared.Rent(element.UnifiedDataLength);
-				int length = element.WriteUnifiedData(buffer);
-				if (!encodingByTypeCode.TryAdd(typeCode, new ArraySegment<byte>(buffer, 0, length)))
-				{
-					throw new ArgumentException($"Only one element per type code is allowed, but two with typecode {typeCode} were included.", nameof(elements));
-				}
-
-				totalLength += 1; // type code
-				totalLength += CompactSize.GetEncodedLength((ulong)length);
-				totalLength += length;
-			}
-
-			Requires.Argument(totalLength > PaddingLength, nameof(elements), "At least one element is required, but the sequence was empty.");
 			unifiedBytesSharedArray = ArrayPool<byte>.Shared.Rent(totalLength);
-			Span<byte> unifiedBytes = unifiedBytesSharedArray[..totalLength];
+			Span<byte> unifiedBytes = unifiedBytesSharedArray.AsSpan(0, totalLength);
 			int bytesWritten = 0;
-			foreach (KeyValuePair<byte, ArraySegment<byte>> typeCodeAndKey in encodingByTypeCode)
+			foreach (KeyValuePair<uint, ReadOnlyMemory<byte>> item in encodingByTypeCode)
 			{
-				unifiedBytes[bytesWritten++] = typeCodeAndKey.Key;
-				bytesWritten += CompactSize.Encode((ulong)typeCodeAndKey.Value.Count, unifiedBytes[bytesWritten..]);
-				ReadOnlySpan<byte> elementEncoding = typeCodeAndKey.Value.AsSpan();
-				bytesWritten += elementEncoding.CopyToRetLength(unifiedBytes[bytesWritten..]);
+				bytesWritten += CompactSize.Encode(item.Key, unifiedBytes[bytesWritten..]);
+				bytesWritten += CompactSize.Encode((ulong)item.Value.Length, unifiedBytes[bytesWritten..]);
+				bytesWritten += item.Value.Span.CopyToRetLength(unifiedBytes[bytesWritten..]);
 			}
 
 			bytesWritten += InitializePadding(humanReadablePart, unifiedBytes.Slice(bytesWritten, PaddingLength));
-
 			Assumes.True(bytesWritten == totalLength);
 
 			F4Jumble(unifiedBytes[..bytesWritten]);
 
-			Span<char> unifiedChars = stackalloc char[Bech32.GetEncodedLength(humanReadablePart.Length, unifiedBytes.Length)];
-			int finalLength = Bech32.Bech32m.Encode(humanReadablePart, unifiedBytes, unifiedChars);
-			Assumes.True(unifiedChars.Length == finalLength);
+			int unifiedCharsLength = Bech32.GetEncodedLength(humanReadablePart.Length, unifiedBytes.Length);
+			char[]? unifiedCharsSharedArray = null;
+			try
+			{
+				unifiedCharsSharedArray = ArrayPool<char>.Shared.Rent(unifiedCharsLength);
+				Span<char> unifiedChars = unifiedCharsSharedArray.AsSpan(0, unifiedCharsLength);
+				int finalLength = Bech32.Bech32m.Encode(humanReadablePart, unifiedBytes, unifiedChars);
+				Assumes.True(unifiedChars.Length == finalLength);
 
-			return unifiedChars.ToString();
+				return unifiedChars.ToString();
+			}
+			finally
+			{
+				if (unifiedCharsSharedArray is not null)
+				{
+					ArrayPool<char>.Shared.Return(unifiedCharsSharedArray, clearArray: true);
+				}
+			}
 		}
 		finally
 		{
 			if (unifiedBytesSharedArray is not null)
 			{
-				ArrayPool<byte>.Shared.Return(unifiedBytesSharedArray);
-			}
-
-			foreach (KeyValuePair<byte, ArraySegment<byte>> el in encodingByTypeCode)
-			{
-				ArrayPool<byte>.Shared.Return(el.Value.Array!);
+				ArrayPool<byte>.Shared.Return(unifiedBytesSharedArray, clearArray: true);
 			}
 		}
 	}
@@ -116,11 +143,38 @@ internal static class UnifiedEncoding
 	{
 		humanReadablePart = null;
 		elements = null;
+
+		// Reject encodings longer than any valid unified string before measuring or allocating.
+		if (encoding.Length > Bech32.GetEncodedLength(PaddingLength, MaxF4JumbleInputLength))
+		{
+			errorCode = DecodeError.UnexpectedLength;
+			errorMessage = Strings.InvalidAddressLength;
+			return false;
+		}
+
 		(int Tag, int Data)? length = Bech32.GetDecodedLength(encoding);
 		if (length is null)
 		{
 			errorCode = DecodeError.UnrecognizedAddressType;
 			errorMessage = Strings.UnrecognizedAddress;
+			return false;
+		}
+
+		// The unified encoding stores the HRP in a 16-byte padding field, so a longer tag cannot be valid.
+		// Reject it before allocating the tag buffer from the last Bech32 separator.
+		if (length.Value.Tag > PaddingLength)
+		{
+			errorCode = DecodeError.UnrecognizedHRP;
+			errorMessage = Strings.UnrecognizedAddress;
+			return false;
+		}
+
+		// ZIP-316 bounds the F4Jumble payload. Reject lengths outside that range before
+		// allocating the decoded buffer or the Bech32 work buffers.
+		if (length.Value.Data is < MinF4JumbleInputLength or > MaxF4JumbleInputLength)
+		{
+			errorCode = DecodeError.UnexpectedLength;
+			errorMessage = Strings.InvalidAddressLength;
 			return false;
 		}
 
@@ -132,13 +186,6 @@ internal static class UnifiedEncoding
 		}
 
 		humanReadablePart = humanReadablePartChars.ToString();
-
-		if (length.Value.Data is < MinF4JumbleInputLength or > MaxF4JumbleInputLength)
-		{
-			errorCode = DecodeError.UnexpectedLength;
-			errorMessage = Strings.InvalidAddressLength;
-			return false;
-		}
 
 		F4Jumble(data.Span, inverted: true);
 
@@ -157,11 +204,45 @@ internal static class UnifiedEncoding
 
 		List<UnknownElement> elementsList = new();
 		elements = elementsList;
+		uint? previousTypeCode = null;
 		while (data.Length > 0)
 		{
-			byte typeCode = data.Span[0];
-			data = data[1..];
-			data = data[CompactSize.Decode(data.Span, out ulong keyLengthUL)..];
+			// ZIP-316 encodes both the typecode and the length as CompactSize.
+			if (!TryReadCompactSize(data.Span, out ulong typeCodeUL, out int typeCodeLength) || typeCodeUL > 0x2000000)
+			{
+				errorCode = DecodeError.UnrecognizedAddressType;
+				errorMessage = Strings.UnrecognizedAddress;
+				return false;
+			}
+
+			uint typeCode = (uint)typeCodeUL;
+			if (previousTypeCode is uint previous)
+			{
+				if (typeCode == previous)
+				{
+					errorCode = DecodeError.Other;
+					errorMessage = Strings.DuplicateUnifiedTypeCode;
+					return false;
+				}
+
+				if (typeCode < previous)
+				{
+					errorCode = DecodeError.Other;
+					errorMessage = Strings.UnifiedTypeCodesOutOfOrder;
+					return false;
+				}
+			}
+
+			previousTypeCode = typeCode;
+			data = data[typeCodeLength..];
+			if (!TryReadCompactSize(data.Span, out ulong keyLengthUL, out int keyLengthSize) || keyLengthUL > 0x2000000)
+			{
+				errorCode = DecodeError.UnexpectedLength;
+				errorMessage = Strings.InvalidAddressLength;
+				return false;
+			}
+
+			data = data[keyLengthSize..];
 			int elementLength = checked((int)keyLengthUL);
 
 			// Process each receiver type we support, and quietly ignore any we don't.
@@ -199,37 +280,45 @@ internal static class UnifiedEncoding
 			throw new ArgumentException($"The UA F4Jumble length must fall within [{MinF4JumbleInputLength}, {MaxF4JumbleInputLength}] but was {ua.Length}.", nameof(ua));
 		}
 
-		Span<byte> arrayBuffer = stackalloc byte[ua.Length];
-		ua.CopyTo(arrayBuffer);
-
 		byte leftLength = (byte)Math.Min(F4OutputLength, ua.Length / 2);
 		int rightLength = ua.Length - leftLength;
-		Span<byte> hash = stackalloc byte[F4OutputLength];
-
-		if (inverted)
+		byte[] arrayBufferSharedArray = ArrayPool<byte>.Shared.Rent(ua.Length);
+		try
 		{
-			RoundH(1, hash, arrayBuffer);
-			RoundG(1, hash, arrayBuffer);
-			RoundH(0, hash, arrayBuffer);
-			RoundG(0, hash, arrayBuffer);
-		}
-		else
-		{
-			RoundG(0, hash, arrayBuffer);
-			RoundH(0, hash, arrayBuffer);
-			RoundG(1, hash, arrayBuffer);
-			RoundH(1, hash, arrayBuffer);
-		}
+			Span<byte> arrayBuffer = arrayBufferSharedArray.AsSpan(0, ua.Length);
+			ua.CopyTo(arrayBuffer);
 
-		arrayBuffer[..ua.Length].CopyTo(ua);
+			Span<byte> hash = stackalloc byte[F4OutputLength];
+
+			if (inverted)
+			{
+				RoundH(1, hash, arrayBuffer);
+				RoundG(1, hash, arrayBuffer);
+				RoundH(0, hash, arrayBuffer);
+				RoundG(0, hash, arrayBuffer);
+			}
+			else
+			{
+				RoundG(0, hash, arrayBuffer);
+				RoundH(0, hash, arrayBuffer);
+				RoundG(1, hash, arrayBuffer);
+				RoundH(1, hash, arrayBuffer);
+			}
+
+			arrayBuffer.CopyTo(ua);
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(arrayBufferSharedArray, clearArray: true);
+		}
 
 		void RoundG(byte i, Span<byte> hash, Span<byte> arrayBuffer)
 		{
 			Span<byte> personalization = stackalloc byte[StartingGPersonalization.Length];
 			StartingGPersonalization.CopyTo(personalization);
 			personalization[^3] = i;
-			ushort top = checked((ushort)CeilDiv(rightLength, F4OutputLength));
-			for (ushort j = 0; j < top; j++)
+			int top = CeilDiv(rightLength, F4OutputLength);
+			for (int j = 0; j < top; j++)
 			{
 				personalization[^2] = (byte)(j & 0xff);
 				personalization[^1] = (byte)(j >> 8);
@@ -282,6 +371,38 @@ internal static class UnifiedEncoding
 	}
 
 	/// <summary>
+	/// Reads a CompactSize value when the buffer is long enough to contain it.
+	/// </summary>
+	/// <param name="buffer">The buffer to decode from.</param>
+	/// <param name="value">Receives the decoded integer.</param>
+	/// <param name="bytesRead">Receives the number of bytes consumed.</param>
+	/// <returns><see langword="true" /> if a complete CompactSize value was read.</returns>
+	private static bool TryReadCompactSize(ReadOnlySpan<byte> buffer, out ulong value, out int bytesRead)
+	{
+		value = 0;
+		bytesRead = 0;
+		if (buffer.IsEmpty)
+		{
+			return false;
+		}
+
+		int needed = buffer[0] switch
+		{
+			< 0xfd => 1,
+			0xfd => 3,
+			0xfe => 5,
+			_ => 9,
+		};
+		if (buffer.Length < needed)
+		{
+			return false;
+		}
+
+		bytesRead = CompactSize.Decode(buffer, out value);
+		return bytesRead == CompactSize.GetEncodedLength(value);
+	}
+
+	/// <summary>
 	/// Represents an element read from a unified encoding.
 	/// </summary>
 	internal class UnknownElement : IUnifiedEncodingElement
@@ -291,14 +412,19 @@ internal static class UnifiedEncoding
 		/// </summary>
 		/// <param name="typeCode">The type code.</param>
 		/// <param name="content">The content of the element.</param>
-		internal UnknownElement(byte typeCode, ReadOnlyMemory<byte> content)
+		internal UnknownElement(uint typeCode, ReadOnlyMemory<byte> content)
 		{
 			this.UnifiedTypeCode = typeCode;
 			this.Content = content;
 		}
 
+		/// <summary>
+		/// Gets the CompactSize typecode of this element.
+		/// </summary>
+		public uint UnifiedTypeCode { get; }
+
 		/// <inheritdoc/>
-		public byte UnifiedTypeCode { get; }
+		byte IUnifiedEncodingElement.UnifiedTypeCode => checked((byte)this.UnifiedTypeCode);
 
 		/// <inheritdoc/>
 		public int UnifiedDataLength => this.Content.Length;

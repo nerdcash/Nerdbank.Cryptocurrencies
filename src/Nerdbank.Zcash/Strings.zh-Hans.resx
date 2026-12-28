@@ -177,6 +177,18 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>当接收方是透明地址时，无法提供备忘录。</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>此统一地址多次包含相同的类型代码。</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>统一地址不得同时包含 P2PKH 和 P2SH 透明接收方。</value>
+  </data>
+  <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
+    <value>包含后量子透明接收方的统一地址只能额外包含一个 Orchard 接收方。</value>
+  </data>
+  <data name="PqReceiverInvalidLength" xml:space="preserve">
+    <value>后量子透明接收方必须正好为 {length} 字节。</value>
+  </data>
   <data name="MixingNetworksInUANotAllowed" xml:space="preserve">
     <value>所有接收方必须来自同一 Zcash 网络。</value>
   </data>
@@ -209,6 +221,15 @@
   </data>
   <data name="UnrecognizedScheme" xml:space="preserve">
     <value>预期的 '{expected}' 方案，但实际上找到了 '{actual}'。</value>
+  </data>
+  <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
+    <value>修订版 2 的仅屏蔽统一地址不得包含透明接收方。</value>
+  </data>
+  <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
+    <value>此统一地址必须至少包含一个屏蔽接收方。</value>
+  </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>此统一地址包含未按升序排列的类型代码。</value>
   </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>不支持的交易版本 {version}。</value>

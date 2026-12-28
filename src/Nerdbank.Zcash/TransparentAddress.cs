@@ -31,6 +31,14 @@ public abstract class TransparentAddress : ZcashAddress
 			result = texAddress;
 			return success;
 		}
+		else if (UnifiedAddress.LooksLikeRevision2TransparentAddress(address))
+		{
+			// Revision 2 transparent-including Unified Addresses use a "tu" prefix and are not Base58 transparent addresses.
+			result = null;
+			errorCode = DecodeError.UnrecognizedAddressType;
+			errorMessage = Strings.UnrecognizedAddress;
+			return false;
+		}
 		else if (address.StartsWith("t", StringComparison.OrdinalIgnoreCase) && address.Length > 2)
 		{
 			Span<byte> decoded = stackalloc byte[DecodedLength];

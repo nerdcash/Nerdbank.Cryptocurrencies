@@ -4,7 +4,7 @@
 namespace Nerdbank.Zcash;
 
 /// <summary>
-/// Contains one or more receivers for a <see cref="UnifiedAddress"/>.
+/// Contains the recognized and unrecognized receivers for a <see cref="UnifiedAddress"/>.
 /// </summary>
 [DebuggerDisplay($"{{{nameof(Address)},nq}}")]
 internal class CompoundUnifiedAddress : UnifiedAddress
@@ -18,11 +18,20 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	/// <param name="address">The Unified Address from which this instance was constructed.</param>
 	/// <param name="receivers">The embedded receivers in this unified address, in order of preference.</param>
 	/// <param name="revision"><inheritdoc cref="UnifiedAddress(string, int)" path="/param[@name='revision']"/></param>
-	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision)
+	/// <param name="network">The network encoded by the address prefix.</param>
+	/// <param name="unrecognizedReceivers">Unrecognized receivers retained from the original encoding.</param>
+	/// <param name="hasIgnoredMetadata">Whether the original encoding contained optional metadata that decoding ignored.</param>
+	internal CompoundUnifiedAddress(string address, ReadOnlyCollection<ZcashAddress> receivers, int revision, ZcashNetwork network, IReadOnlyList<UnrecognizedReceiver>? unrecognizedReceivers = null, bool hasIgnoredMetadata = false)
 		: base(address, revision)
 	{
 		this.receivers = receivers;
+		this.Network = network;
+		this.UnrecognizedReceivers = unrecognizedReceivers ?? Array.Empty<UnrecognizedReceiver>();
+		this.HasIgnoredMetadata = hasIgnoredMetadata;
 	}
+
+	/// <inheritdoc/>
+	public override ZcashNetwork Network { get; }
 
 	/// <inheritdoc/>
 	public override bool HasShieldedReceiver => this.receivers.Any(r => r.HasShieldedReceiver);
@@ -31,11 +40,20 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	public override IReadOnlyList<ZcashAddress> Receivers => this.receivers;
 
 	/// <inheritdoc/>
+	internal override bool HasUnrecognizedReceiver => this.UnrecognizedReceivers.Count > 0;
+
+	/// <inheritdoc/>
+	internal override IReadOnlyList<UnrecognizedReceiver> UnrecognizedReceivers { get; }
+
+	/// <inheritdoc/>
+	internal override bool HasIgnoredMetadata { get; }
+
+	/// <inheritdoc/>
 	internal override int ReceiverEncodingLength
 	{
 		get
 		{
-			return this.receivers.Count == 1
+			return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 				? this.receivers[0].ReceiverEncodingLength
 				: throw new NotSupportedException("This unified address is not a raw receiver address.");
 		}
@@ -46,7 +64,7 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	{
 		get
 		{
-			return this.receivers.Count == 1
+			return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 				? this.receivers[0].UnifiedTypeCode
 				: throw new NotSupportedException("This unified address is not a raw receiver address and cannot be embedded into another unified address.");
 		}
@@ -69,7 +87,7 @@ internal class CompoundUnifiedAddress : UnifiedAddress
 	/// <inheritdoc/>
 	internal override int GetReceiverEncoding(Span<byte> output)
 	{
-		return this.receivers.Count == 1
+		return this.receivers.Count == 1 && !this.HasUnrecognizedReceiver
 			? this.receivers[0].GetReceiverEncoding(output)
 			: throw new NotSupportedException("This unified address is not a raw receiver address.");
 	}

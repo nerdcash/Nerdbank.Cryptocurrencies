@@ -177,6 +177,18 @@
   <data name="MemoForTransparentReceiverNotSupported" xml:space="preserve">
     <value>수신자가 투명 주소일 때 메모를 제공할 수 없습니다.</value>
   </data>
+  <data name="DuplicateUnifiedTypeCode" xml:space="preserve">
+    <value>이 통합 주소에 동일한 형식 코드가 두 번 이상 포함되어 있습니다.</value>
+  </data>
+  <data name="P2pkhAndP2shNotAllowed" xml:space="preserve">
+    <value>통합 주소에는 P2PKH 및 P2SH 투명 수신자를 함께 포함할 수 없습니다.</value>
+  </data>
+  <data name="PqReceiverCombinationNotAllowed" xml:space="preserve">
+    <value>포스트 퀀텀 투명 수신자가 있는 통합 주소는 Orchard 수신자만 추가로 포함할 수 있습니다.</value>
+  </data>
+  <data name="PqReceiverInvalidLength" xml:space="preserve">
+    <value>포스트 퀀텀 투명 수신자는 정확히 {length}바이트여야 합니다.</value>
+  </data>
   <data name="MixingNetworksInUANotAllowed" xml:space="preserve">
     <value>모든 수신자는 동일한 Zcash 네트워크에서 와야 합니다.</value>
   </data>
@@ -209,6 +221,15 @@
   </data>
   <data name="UnrecognizedScheme" xml:space="preserve">
     <value>'{expected}' 스키마를 예상했지만 대신 '{actual}'을 찾았습니다.</value>
+  </data>
+  <data name="TransparentReceiverNotAllowedInZuAddress" xml:space="preserve">
+    <value>개정 2의 차폐 전용 통합 주소에는 투명 수신자가 포함되어서는 안 됩니다.</value>
+  </data>
+  <data name="UnifiedAddressRequiresShieldedReceiver" xml:space="preserve">
+    <value>이 통합 주소에는 차폐 수신자가 하나 이상 있어야 합니다.</value>
+  </data>
+  <data name="UnifiedTypeCodesOutOfOrder" xml:space="preserve">
+    <value>이 통합 주소의 형식 코드가 오름차순이 아닙니다.</value>
   </data>
   <data name="UnsupportedTransactionVersion" xml:space="preserve">
     <value>지원되지 않는 트랜잭션 버전 {version}입니다.</value>

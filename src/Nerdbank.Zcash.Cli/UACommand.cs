@@ -71,6 +71,7 @@ internal class UACommand
 		private static string GetPoolReceiver(ZcashAddress address) => address switch
 		{
 			TransparentAddress => "Transparent",
+			TransparentPqAddress => "Post-quantum",
 			SproutAddress => "Sprout",
 			SaplingAddress => "Sapling",
 			OrchardAddress => "Orchard",

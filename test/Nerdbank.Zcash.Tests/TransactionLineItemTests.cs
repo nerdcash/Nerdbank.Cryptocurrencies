@@ -17,6 +17,51 @@ public class TransactionLineItemTests : TestBase
 	}
 
 	[Test]
+	public void Pool_Unspecified_InfersTransparentForPqDestinations()
+	{
+		byte[] commitment = new byte[32];
+		TransparentPqAddress pqOnly = new(new TransparentPqReceiver(TransparentPqReceiver.BonsaiScheme, commitment));
+		Transaction.LineItem pqItem = new(pqOnly, 1m, Memo.NoMemo);
+		Assert.Equal(Pool.Transparent, pqItem.Pool);
+
+		UnifiedAddress metadataWrapped = pqOnly.WithMetadata(new UnifiedEncodingMetadata { ExpirationHeight = 1_000_000 });
+		Assert.IsNotType<TransparentPqAddress>(metadataWrapped);
+		Transaction.LineItem wrappedItem = new(metadataWrapped, 1m, Memo.NoMemo);
+		Assert.Equal(Pool.Transparent, wrappedItem.Pool);
+
+		TransparentP2PKHAddress transparent = (TransparentP2PKHAddress)ZcashAddress.Decode(ValidTransparentP2PKHAddress);
+		Assert.Equal(Pool.Transparent, new Transaction.LineItem(transparent, 1m, Memo.NoMemo).Pool);
+
+		UnifiedAddress zuOrchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj"));
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(zuOrchard, 1m, Memo.NoMemo).Pool);
+		Assert.Equal(Pool.Ironwood, (new Transaction.LineItem(zuOrchard, 1m, Memo.NoMemo) with { Pool = Pool.Ironwood }).Pool);
+
+		UnifiedAddress tuOrchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1phxl6zxuf2j4q6huqhxvj0rcnq8hf2q4al45vzwdmnda5g262syntypw6770rhep32vckyk4f8u3ezsjwup0v28jk5s5s0gtrgkekpg4"));
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(tuOrchard, 1m, Memo.NoMemo).Pool);
+
+		UnifiedAddress orchardWithOptionalMetadata = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1d4k4xwl46nv5n004k7fh3qplc83xeyzrwn2cn682ndcdu6vhfepes5nsk0kxdn0xuluj5n5zdr5et6s36sjtmk6fej6gchqf6aqf4fqam3f9c"));
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(orchardWithOptionalMetadata, 1m, Memo.NoMemo).Pool);
+
+		ZcashAddress pqWithUnknown = ZcashAddress.Decode("tu1k45kuck9dgmjg2unen2u2jk7v545u4nh8q7wmrhjygx7gntpn3ef3shq07sewa55q4fagqs7enn0jj4rhc3d0vc7jv5s2kyx8m");
+		Assert.Throws<NotSupportedException>(() => new Transaction.LineItem(pqWithUnknown, 1m, Memo.NoMemo).Pool);
+		Assert.Equal(Pool.Transparent, (new Transaction.LineItem(pqWithUnknown, 1m, Memo.NoMemo) with { Pool = Pool.Transparent }).Pool);
+	}
+
+	[Test]
+	public void Pool_Unspecified_InfersPoolWhenCreateWrapsDecodedSingleReceiver()
+	{
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("zu1a6e7pqffz8gnc2h25g4hu64rd0mn8vah7x8krrveeazym2feaqd5qrjrwzcxste8jm9umnaazjcmnzrc078a76wchdt4dgwlnue9faxj"));
+		UnifiedAddress rebuiltOrchard = UnifiedAddress.Create([orchard], metadata);
+		Assert.Equal(Pool.Orchard, new Transaction.LineItem(rebuiltOrchard, 1m, Memo.NoMemo).Pool);
+
+		UnifiedAddress sapling = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(ValidUnifiedAddressSapling));
+		UnifiedAddress rebuiltSapling = UnifiedAddress.Create([sapling], metadata);
+		Assert.Equal(Pool.Sapling, new Transaction.LineItem(rebuiltSapling, 1m, Memo.NoMemo).Pool);
+	}
+
+	[Test]
 	[Arguments(false)]
 	[Arguments(true)]
 	public void GetDownloadedTransactions_Ironwood_PreservesPoolAndOrchardReceiver(bool multipleReceivers)

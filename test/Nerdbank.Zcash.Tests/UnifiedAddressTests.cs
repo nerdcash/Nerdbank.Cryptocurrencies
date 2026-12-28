@@ -74,6 +74,201 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	public void Create_RejectsAddressWithUnrecognizedReceiver()
+	{
+		ZcashAddress withUnknownReceiver = ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg");
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(withUnknownReceiver, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void Decode_AcceptsUnknownOnlyRevision2Address()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1m62k3rtl3q9rlffx7zcyawcsuggz5updyxfv7qjd0phn9tp97erx2zfw2dnup7zx2fh04uyqtsths09jrnxvrt"));
+		Assert.Equal(2, ua.Revision);
+		Assert.Equal(ZcashNetwork.MainNet, ua.Network);
+		Assert.Empty(ua.Receivers);
+		Assert.False(ua.HasShieldedReceiver);
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision0TransparentPlusUnknownReceiver()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1v6e3n26893s4uergtj7ucwd2z902tladn6zngdfdmuj940g6wnv4y0m074x3w5ts5d46xgwyhtt86092xz5y3rnhfnyuwcvvd24tz8ufgr0ad8y68wwqcd3rat"));
+		Assert.Equal(0, ua.Revision);
+		Assert.Equal(ZcashNetwork.MainNet, ua.Network);
+		Assert.Single(ua.Receivers);
+		Assert.Equal(ZcashAddress.Decode(ValidTransparentP2PKHAddress).GetPoolReceiver<TransparentP2PKHReceiver>(), ua.GetPoolReceiver<TransparentP2PKHReceiver>());
+		Assert.False(ZcashAddress.TryDecode("u1ptp97njjg73gu6ku7g0shltpq87695mz624hryhw6nzwt6cess4sjvy2qv9acl5sz7d", out _, out _, out _));
+	}
+
+	[Test]
+	public void WithMetadata_PromotesRevision0UnknownReceiverAddress()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("u1v6e3n26893s4uergtj7ucwd2z902tladn6zngdfdmuj940g6wnv4y0m074x3w5ts5d46xgwyhtt86092xz5y3rnhfnyuwcvvd24tz8ufgr0ad8y68wwqcd3rat"));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = withUnknownReceiver.WithMetadata(metadata);
+
+		Assert.Equal(0, withUnknownReceiver.Revision);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(withUnknownReceiver.GetPoolReceiver<TransparentP2PKHReceiver>(), updated.GetPoolReceiver<TransparentP2PKHReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
+		Assert.Equal(2, Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(updated.Address)).Revision);
+	}
+
+	[Test]
+	public void WithMetadata_PromotesRevision0ShieldedUnknownReceiverAddress()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("utest1rdzp4cfk7nteeuuta5xe9p8thxcljtxmhknlvnqp2mhx2k5re2z9kdvmsszxfx49e9v56ycxwf8u40tvj3av8jyenjjekaz4vku2hcnp8mdqcjpgcs"));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = withUnknownReceiver.WithMetadata(metadata);
+
+		Assert.Equal(0, withUnknownReceiver.Revision);
+		Assert.Equal(ZcashNetwork.TestNet, withUnknownReceiver.Network);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tutest1", updated.Address);
+		Assert.Equal(withUnknownReceiver.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
+	}
+
+	[Test]
+	public void WithMetadata_LargeUnrecognizedReceiver_DoesNotOverflow()
+	{
+		UnifiedAddress orchard = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(ValidUnifiedAddressOrchard));
+		string encoded = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "LargeUnknownReceiverUnifiedAddress.txt")).Trim();
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(encoded));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = decoded.WithMetadata(metadata);
+
+		Assert.True(encoded.Length > 1_500_000);
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(updated));
+	}
+
+	[Test]
+	public void WithMetadata_RemovesIgnoredOptionalMetadata()
+	{
+		const string address = "zu1d4k4xwl46nv5n004k7fh3qplc83xeyzrwn2cn682ndcdu6vhfepes5nsk0kxdn0xuluj5n5zdr5et6s36sjtmk6fej6gchqf6aqf4fqam3f9c";
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, decoded.Metadata);
+
+		UnifiedAddress cleared = decoded.WithMetadata(UnifiedEncodingMetadata.Default);
+		Assert.NotEqual(address, cleared.Address);
+		Assert.False(cleared.HasIgnoredMetadata);
+		Assert.Equal(UnifiedEncodingMetadata.Default, cleared.Metadata);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), cleared.GetPoolReceiver<OrchardReceiver>());
+
+		UnifiedAddress redecoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(cleared.Address));
+		Assert.False(redecoded.HasIgnoredMetadata);
+		Assert.Equal(cleared.Address, redecoded.WithMetadata(UnifiedEncodingMetadata.Default).Address);
+	}
+
+	[Test]
+	public void Create_ClearsIgnoredOptionalMetadataOnCompoundAddress()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		ZcashAddress sapling = ZcashAddress.Decode(ValidUnifiedAddressSapling);
+		string address = UnifiedEncoding.EncodeItems(
+			"u",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(sapling.UnifiedTypeCode, GetReceiverBytes(sapling)),
+				(0xc0, new byte[] { 0x01 }),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.True(decoded.HasIgnoredMetadata);
+		Assert.Equal(2, decoded.Receivers.Count);
+
+		UnifiedAddress created = UnifiedAddress.Create(decoded);
+		Assert.False(created.HasIgnoredMetadata);
+		Assert.NotEqual(address, created.Address);
+		Assert.Equal(decoded.GetPoolReceiver<OrchardReceiver>(), created.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(decoded.GetPoolReceiver<SaplingReceiver>(), created.GetPoolReceiver<SaplingReceiver>());
+	}
+
+	[Test]
+	public void WithMetadata_PreservesUnrecognizedReceiver()
+	{
+		UnifiedAddress withUnknownReceiver = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu1ht2yjds26tv207g7cc97yyc5xjcvtgvgv50d9x4cxep3tyc0qrpmq2um2n3m6s9alkwrk5ye2xntv4cjjea5t9jfl3fd7rsxglj8panmntj2alpph5ctlk2fuhqlx9un4lyzp5z988yrwg"));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = withUnknownReceiver.WithMetadata(metadata);
+
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.Equal(withUnknownReceiver.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, withUnknownReceiver.IsMatch(updated));
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(updated, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void Decode_AcceptsRevision2ZuWithUnknownReceiver()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0x05, new byte[32]),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(2, decoded.Revision);
+		Assert.StartsWith("zu1", decoded.Address);
+		Assert.True(decoded.HasUnrecognizedReceiver);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), decoded.GetPoolReceiver<OrchardReceiver>());
+	}
+
+	[Test]
+	public void WithMetadata_UsesTuPrefixForUnknownReceivers()
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(0x05, new byte[32]),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		UnifiedEncodingMetadata metadata = new() { ExpirationHeight = 1_000_000 };
+		UnifiedAddress updated = decoded.WithMetadata(metadata);
+
+		Assert.Equal(metadata, updated.Metadata);
+		Assert.Equal(2, updated.Revision);
+		Assert.StartsWith("tu1", updated.Address);
+		Assert.True(updated.HasUnrecognizedReceiver);
+		Assert.Equal(orchard.GetPoolReceiver<OrchardReceiver>(), updated.GetPoolReceiver<OrchardReceiver>());
+		Assert.Equal(ZcashAddress.Match.MatchingReceiversFound, decoded.IsMatch(updated));
+	}
+
+	[Test]
+	public void Decode_AcceptsUnknownReceiver0xFD()
+	{
+		UnifiedAddress ua = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode("tu157tpr80x9tgx6emfffwsvvae0x9q4nct6aw65frm7x5e56zn8xzklvcvp6xld95l34szs5jcy4wy76d6kadqgslpazhv87wxpypqfkdacxctjl4vy5539nxrpddz38xgcjyvf238mr7gw6qsrnnaay2x8yuq7vcq2j"));
+		Assert.Equal(2, ua.Revision);
+		Assert.Equal(ZcashAddress.Decode(ValidUnifiedAddressOrchard).GetPoolReceiver<OrchardReceiver>(), ua.GetPoolReceiver<OrchardReceiver>());
+		Assert.Throws<ArgumentException>(() => UnifiedAddress.Create(ua, ZcashAddress.Decode(ValidUnifiedAddressSapling)));
+	}
+
+	[Test]
+	public void Decode_RejectsNonCanonicalCompactSizeTypeCode()
+	{
+		Assert.False(ZcashAddress.TryDecode("tu1znrq8rx8u3s99w93srslre0x2hwp3n8cz9t8u35msu5sgxe2d39qpsan8vkke3ze5r8ec7u2deldf23fwhs95z63qg3", out _, out _, out _));
+		Assert.True(ZcashAddress.TryDecode("tu1xutrwp58eyuhxztt0ek2vhlpna77cnrwuapna83lrhsmxcfrs58zzy89t2sk0c0d2t2est09d8neuh864u0adx2g", out _, out _, out _));
+	}
+
+	[Test]
 	public void Create_RejectsSproutAddresses()
 	{
 		// Per the spec, sprout addresses are not allowed.
@@ -223,8 +418,8 @@ public class UnifiedAddressTests : TestBase
 	{
 		string expectedHRP = network switch
 		{
-			ZcashNetwork.MainNet => "ur",
-			ZcashNetwork.TestNet => "urtest",
+			ZcashNetwork.MainNet => "tu",
+			ZcashNetwork.TestNet => "tutest",
 			_ => throw new ArgumentOutOfRangeException(nameof(network)),
 		};
 
@@ -233,9 +428,9 @@ public class UnifiedAddressTests : TestBase
 		DiversifierIndex index = default;
 		Assert.True(UnifiedAddress.TryCreate(ref index, [account.IncomingViewing.Transparent!], out UnifiedAddress? address));
 		this.logger.WriteLine(address);
-		Assert.Equal(1, address.Revision);
+		Assert.Equal(2, address.Revision);
 		Assert.NotNull(address.GetPoolReceiver<TransparentP2PKHReceiver>());
-		Assert.StartsWith($"{expectedHRP}1", address.Address); // Revision 1+ is required for UAs with only a transparent receiver.
+		Assert.StartsWith($"{expectedHRP}1", address.Address); // Transparent-only UAs use the Revision 2 tu prefix.
 
 		Assert.True(ZcashAddress.TryDecode(address.Address, out _, out _, out ZcashAddress? address2));
 		Assert.Equal(address, address2);
@@ -305,6 +500,41 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	[Arguments(253402300799UL)]
+	[Arguments(253402300800UL)]
+	[Arguments(ulong.MaxValue)]
+	public void MetadataEncoding_PreservesFullExpiryTimestampRange(ulong seconds)
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expiry = new byte[8];
+		BitUtilities.WriteLE(seconds, expiry);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(UnifiedTypeCodes.ExpirationByUnixTimeTypeCode, expiry),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(seconds, decoded.Metadata.ExpirationTimeSeconds);
+		if (seconds <= 253402300799UL)
+		{
+			Assert.Equal(DateTimeOffset.FromUnixTimeSeconds((long)seconds), decoded.Metadata.ExpirationDate);
+		}
+		else
+		{
+			Assert.Null(decoded.Metadata.ExpirationDate);
+		}
+
+		UnifiedAddress reencoded = UnifiedAddress.Create(decoded.Receivers, decoded.Metadata);
+		Assert.Equal(seconds, reencoded.Metadata.ExpirationTimeSeconds);
+		Assert.True(UnifiedEncoding.TryDecode(reencoded.Address, out _, out IReadOnlyList<UnifiedEncoding.UnknownElement>? elements, out _, out _));
+		UnifiedEncoding.UnknownElement expiryElement = Assert.Single(elements, element => element.UnifiedTypeCode == UnifiedTypeCodes.ExpirationByUnixTimeTypeCode);
+		Assert.Equal(expiry, expiryElement.Content.ToArray());
+	}
+
+	[Test]
 	[Arguments(ValidSaplingAddress)]
 	[Arguments(ValidUnifiedAddressOrchard)]
 	[Arguments(ValidTransparentP2PKHAddress)]
@@ -319,6 +549,8 @@ public class UnifiedAddressTests : TestBase
 		UnifiedAddress ua = UnifiedAddress.Create([ZcashAddress.Decode(address)], metadata);
 		this.logger.WriteLine(ua);
 		Assert.Equal(metadata, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith(address == ValidTransparentP2PKHAddress ? "tu1" : "zu1", ua.Address);
 		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
@@ -337,6 +569,8 @@ public class UnifiedAddressTests : TestBase
 			.WithMetadata(metadata);
 
 		Assert.Equal(metadata, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith("zu1", ua.Address);
 		Assert.Equal(metadata, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
@@ -359,6 +593,8 @@ public class UnifiedAddressTests : TestBase
 			.WithMetadata(metadata2);
 
 		Assert.Equal(metadata2, ua.Metadata);
+		Assert.Equal(2, ua.Revision);
+		Assert.StartsWith("tu1", ua.Address);
 		Assert.Equal(metadata2, ((UnifiedAddress)ZcashAddress.Decode(ua.Address)).Metadata);
 	}
 
@@ -381,5 +617,12 @@ public class UnifiedAddressTests : TestBase
 			TransparentP2PKHReceiver expectedTransparentReceiver = account.IncomingViewing.Transparent!.GetReceivingKey(checked((uint)expectedIndex.ToBigInteger())).DefaultAddress.GetPoolReceiver<TransparentP2PKHReceiver>()!.Value;
 			Assert.Equal(expectedTransparentReceiver, actualTransparentReceiver);
 		}
+	}
+
+	private static byte[] GetReceiverBytes(ZcashAddress address)
+	{
+		byte[] bytes = new byte[address.ReceiverEncodingLength];
+		address.GetReceiverEncoding(bytes);
+		return bytes;
 	}
 }

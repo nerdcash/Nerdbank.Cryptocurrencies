@@ -29,6 +29,11 @@ internal static class UnifiedTypeCodes
 	internal const byte Orchard = 0x03;
 
 	/// <summary>
+	/// The type code for a format 0 post-quantum transparent receiver, as specified in ZIP-273.
+	/// </summary>
+	internal const byte TransparentPqP2SH = 0x04;
+
+	/// <summary>
 	/// Introduces an unsigned 32-bit integer in little-endian order specifying
 	/// the Address Expiry Height, a block height of the Zcash chain associated
 	/// with the UA/UVK. A Unified Address containing this type code MUST be
@@ -64,7 +69,7 @@ internal static class UnifiedTypeCodes
 	/// The upper bound of metadata type codes that MUST be understood by a decoder or else the UA must be rejected.
 	/// ZIP-316 revision 0 UAs must reject any type codes in this range.
 	/// </summary>
-	internal const byte MustUnderstandTypeCodeEnd = 0xfd;
+	internal const byte MustUnderstandTypeCodeEnd = 0xfc;
 
 	/// <summary>
 	/// The range of type codes that are reserved for metadata.

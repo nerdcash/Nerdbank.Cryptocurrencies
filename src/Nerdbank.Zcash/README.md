@@ -21,7 +21,9 @@
 * ZIP-32 HD Wallets
 * ZIP-173 Bech-32 Format
 * ZIP-225 Version 5 Transaction Format
+* ZIP-273 Post-Quantum Transparent Protocol (address receivers)
 * ZIP-302 Memos
+* ZIP-316 Unified Addresses, including Revision 2 `zu`/`tu` encodings
 * ZIP-321 Payment request URIs
 * and more (indirectly, through rust crates that we use)
 

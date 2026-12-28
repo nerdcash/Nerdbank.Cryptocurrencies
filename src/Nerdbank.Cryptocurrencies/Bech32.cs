@@ -1,6 +1,7 @@
 ﻿// Copyright (c) IronPigeon, LLC. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
@@ -68,7 +69,8 @@ public sealed class Bech32
 	/// <param name="encoded">The Bech32 characters to decode.</param>
 	/// <returns>
 	/// The length of the buffers that should be allocated to decode.
-	/// Will be <see langword="null" /> if the encoding is invalid to the point that the lengths cannot be determined.
+	/// Will be <see langword="null" /> if the encoding is invalid to the point that the lengths cannot be determined,
+	/// including when the decoded data length cannot be represented as a 32-bit integer.
 	/// A non-<see langword="null" /> result does not guarantee that the encoding is valid.
 	/// </returns>
 	public static (int Tag, int Data)? GetDecodedLength(ReadOnlySpan<char> encoded)
@@ -79,13 +81,20 @@ public sealed class Bech32
 			return null;
 		}
 
-		int dataLength = (encoded.Length - separatorIdx - 1 - ChecksumLength) * 5 / 8;
-		if (dataLength < 0)
+		// Use 64-bit arithmetic so a huge character count cannot wrap to a small decoded length.
+		long dataChars = (long)encoded.Length - separatorIdx - 1 - ChecksumLength;
+		if (dataChars < 0)
 		{
 			return null;
 		}
 
-		return (separatorIdx, dataLength);
+		long dataLength = dataChars * 5 / 8;
+		if (dataLength > int.MaxValue)
+		{
+			return null;
+		}
+
+		return (separatorIdx, (int)dataLength);
 	}
 
 	/// <summary>
@@ -106,16 +115,26 @@ public sealed class Bech32
 		output[outputBytesWritten++] = TagDataSeparator;
 
 		// Stretch the 8 bit wide data to 5 bit wide bytes.
-		Span<byte> encodedWithChecksum = stackalloc byte[(data.Length * 8 / 5) + 1 + ChecksumLength];
-		int written = Stretch8bitTo5bitBytes(data, encodedWithChecksum);
+		int encodedLength = (data.Length * 8 / 5) + 1 + ChecksumLength;
+		byte[] encodedWithChecksumArray = ArrayPool<byte>.Shared.Rent(encodedLength);
+		try
+		{
+			Span<byte> encodedWithChecksum = encodedWithChecksumArray.AsSpan(0, encodedLength);
+			encodedWithChecksum.Clear();
+			int written = Stretch8bitTo5bitBytes(data, encodedWithChecksum);
 
-		// Append the checksum.
-		written += this.CreateChecksum(tag, encodedWithChecksum[..written], encodedWithChecksum[written..]);
+			// Append the checksum.
+			written += this.CreateChecksum(tag, encodedWithChecksum[..written], encodedWithChecksum[written..]);
 
-		// Convert the resulting encoding the characters and append them to the end.
-		outputBytesWritten += MapToAlphabet(encodedWithChecksum[..written], output[outputBytesWritten..]);
+			// Convert the resulting encoding the characters and append them to the end.
+			outputBytesWritten += MapToAlphabet(encodedWithChecksum[..written], output[outputBytesWritten..]);
 
-		return outputBytesWritten;
+			return outputBytesWritten;
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(encodedWithChecksumArray, clearArray: true);
+		}
 	}
 
 	/// <summary>
@@ -195,27 +214,36 @@ public sealed class Bech32
 		}
 
 		// Do the simple character to 5 bit byte conversion of the data.
-		Span<byte> dataAndChecksum5bitBytes = stackalloc byte[encoded.Length - separatorIdx - 1];
-		if (!TryMapFromAlphabet(casing, encoded[(separatorIdx + 1)..], dataAndChecksum5bitBytes, out decodeResult, out errorMessage, out _))
+		int encodedDataLength = encoded.Length - separatorIdx - 1;
+		byte[] dataAndChecksum5bitBytesArray = ArrayPool<byte>.Shared.Rent(encodedDataLength);
+		try
 		{
-			length = default;
-			return false;
-		}
+			Span<byte> dataAndChecksum5bitBytes = dataAndChecksum5bitBytesArray.AsSpan(0, encodedDataLength);
+			if (!TryMapFromAlphabet(casing, encoded[(separatorIdx + 1)..], dataAndChecksum5bitBytes, out decodeResult, out errorMessage, out _))
+			{
+				length = default;
+				return false;
+			}
 
-		// Verify the checksum.
-		if (!this.VerifyChecksum(tag[..separatorIdx], dataAndChecksum5bitBytes))
+			// Verify the checksum.
+			if (!this.VerifyChecksum(tag[..separatorIdx], dataAndChecksum5bitBytes))
+			{
+				decodeResult = DecodeError.InvalidChecksum;
+				errorMessage = Strings.InvalidChecksum;
+				length = default;
+				return false;
+			}
+
+			// Compress the 5 bit bytes back to 8 bit bytes.
+			ReadOnlySpan<byte> data5bitBytes = dataAndChecksum5bitBytes[..^6];
+			bool result = TryCompress5bitTo8bitBytes(data5bitBytes, data, out int dataLength, out decodeResult, out errorMessage);
+			length = (separatorIdx, dataLength);
+			return result;
+		}
+		finally
 		{
-			decodeResult = DecodeError.InvalidChecksum;
-			errorMessage = Strings.InvalidChecksum;
-			length = default;
-			return false;
+			ArrayPool<byte>.Shared.Return(dataAndChecksum5bitBytesArray, clearArray: true);
 		}
-
-		// Compress the 5 bit bytes back to 8 bit bytes.
-		ReadOnlySpan<byte> data5bitBytes = dataAndChecksum5bitBytes[..^6];
-		bool result = TryCompress5bitTo8bitBytes(data5bitBytes, data, out int dataLength, out decodeResult, out errorMessage);
-		length = (separatorIdx, dataLength);
-		return result;
 	}
 
 	private static uint PolyMod(ReadOnlySpan<byte> buffer)
@@ -531,17 +559,27 @@ public sealed class Bech32
 		//// return [(polymod >> 5 * (5 - i)) & 31 for i in range(6)]
 
 		int expandedLength = (tag.Length * 2) + 1;
-		Span<byte> values = stackalloc byte[expandedLength + data.Length + ChecksumLength];
-		int written = Expand(tag, values[..expandedLength]);
-		Debug.Assert(written == expandedLength, "Expand wrote an unexpected number of bytes.");
-		data.CopyTo(values[expandedLength..]);
-		uint polymod = PolyMod(values) ^ this.powerConstant;
-		for (int i = 0; i < ChecksumLength; i++)
+		int valuesLength = expandedLength + data.Length + ChecksumLength;
+		byte[] valuesArray = ArrayPool<byte>.Shared.Rent(valuesLength);
+		try
 		{
-			checksum[i] = (byte)((polymod >> (5 * (5 - i))) & 0x1f);
-		}
+			Span<byte> values = valuesArray.AsSpan(0, valuesLength);
+			values.Clear();
+			int written = Expand(tag, values[..expandedLength]);
+			Debug.Assert(written == expandedLength, "Expand wrote an unexpected number of bytes.");
+			data.CopyTo(values[expandedLength..]);
+			uint polymod = PolyMod(values) ^ this.powerConstant;
+			for (int i = 0; i < ChecksumLength; i++)
+			{
+				checksum[i] = (byte)((polymod >> (5 * (5 - i))) & 0x1f);
+			}
 
-		return ChecksumLength;
+			return ChecksumLength;
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(valuesArray, clearArray: true);
+		}
 	}
 
 	/// <summary>
@@ -555,11 +593,21 @@ public sealed class Bech32
 		// Spec source:
 		// return bech32_polymod(bech32_hrp_expand(hrp) + data) == 1
 		int expandedLength = (tag.Length * 2) + 1;
-		Span<byte> values = stackalloc byte[expandedLength + data.Length];
-		int written = Expand(tag, values[..expandedLength]);
-		Debug.Assert(written == expandedLength, $"{nameof(Expand)} didn't write the expected number of bytes.");
-		data.CopyTo(values[written..]);
-		uint checksum = PolyMod(values);
-		return checksum == this.powerConstant;
+		int valuesLength = expandedLength + data.Length;
+		byte[] valuesArray = ArrayPool<byte>.Shared.Rent(valuesLength);
+		try
+		{
+			Span<byte> values = valuesArray.AsSpan(0, valuesLength);
+			values.Clear();
+			int written = Expand(tag, values[..expandedLength]);
+			Debug.Assert(written == expandedLength, $"{nameof(Expand)} didn't write the expected number of bytes.");
+			data.CopyTo(values[written..]);
+			uint checksum = PolyMod(values);
+			return checksum == this.powerConstant;
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(valuesArray, clearArray: true);
+		}
 	}
 }

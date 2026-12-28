@@ -220,12 +220,56 @@ public abstract class ZcashAddress : IEquatable<ZcashAddress>, IUnifiedEncodingE
 		// This must be manually maintained as new receiver types are added.
 		TestReceiver<TransparentP2PKHReceiver>();
 		TestReceiver<TransparentP2SHReceiver>();
+		TestReceiver<TransparentPqReceiver>();
 		TestReceiver<TexReceiver>();
 		TestReceiver<SproutReceiver>();
 		TestReceiver<SaplingReceiver>();
 		TestReceiver<OrchardReceiver>();
+		CompareUnrecognizedReceivers(this, candidate, ref match);
 
 		return match;
+
+		static void CompareUnrecognizedReceivers(ZcashAddress receivingAddress, ZcashAddress testAddress, ref Match match)
+		{
+			IReadOnlyList<UnrecognizedReceiver> receivingReceivers = receivingAddress is UnifiedAddress receivingUa
+				? receivingUa.UnrecognizedReceivers
+				: Array.Empty<UnrecognizedReceiver>();
+			IReadOnlyList<UnrecognizedReceiver> testReceivers = testAddress is UnifiedAddress testUa
+				? testUa.UnrecognizedReceivers
+				: Array.Empty<UnrecognizedReceiver>();
+			if (receivingReceivers.Count == 0 && testReceivers.Count == 0)
+			{
+				return;
+			}
+
+			Dictionary<uint, ReadOnlyMemory<byte>> receivingByTypeCode = receivingReceivers.ToDictionary(r => r.TypeCode, r => r.Data);
+			Dictionary<uint, ReadOnlyMemory<byte>> testByTypeCode = testReceivers.ToDictionary(r => r.TypeCode, r => r.Data);
+			foreach (uint typeCode in receivingByTypeCode.Keys.Union(testByTypeCode.Keys))
+			{
+				bool receivingHas = receivingByTypeCode.TryGetValue(typeCode, out ReadOnlyMemory<byte> receivingData);
+				bool testHas = testByTypeCode.TryGetValue(typeCode, out ReadOnlyMemory<byte> testData);
+				switch ((receivingHas, testHas))
+				{
+					case (true, false):
+						match |= Match.UniqueReceiverTypesInReceivingAddress;
+						break;
+					case (false, true):
+						match |= Match.UniqueReceiverTypesInTestAddress;
+						break;
+					case (true, true):
+						if (receivingData.Span.SequenceEqual(testData.Span))
+						{
+							match |= Match.MatchingReceiversFound;
+						}
+						else
+						{
+							match |= Match.MismatchingReceiversFound;
+						}
+
+						break;
+				}
+			}
+		}
 
 		void TestReceiver<T>()
 			where T : unmanaged, IPoolReceiver, IEquatable<T>
@@ -269,6 +313,7 @@ public abstract class ZcashAddress : IEquatable<ZcashAddress>, IUnifiedEncodingE
 	/// <item><see cref="SaplingReceiver"/></item>
 	/// <item><see cref="TransparentP2PKHReceiver"/></item>
 	/// <item><see cref="TransparentP2SHReceiver"/></item>
+	/// <item><see cref="TransparentPqReceiver"/></item>
 	/// </list>
 	/// </typeparam>
 	/// <returns>The encoded receiver, or <see langword="null" /> if no receiver of the specified type is embedded in this address.</returns>
