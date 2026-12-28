@@ -143,6 +143,15 @@ internal static class UnifiedEncoding
 	{
 		humanReadablePart = null;
 		elements = null;
+
+		// Reject encodings longer than any valid unified string before measuring or allocating.
+		if (encoding.Length > Bech32.GetEncodedLength(PaddingLength, MaxF4JumbleInputLength))
+		{
+			errorCode = DecodeError.UnexpectedLength;
+			errorMessage = Strings.InvalidAddressLength;
+			return false;
+		}
+
 		(int Tag, int Data)? length = Bech32.GetDecodedLength(encoding);
 		if (length is null)
 		{
@@ -195,6 +204,7 @@ internal static class UnifiedEncoding
 
 		List<UnknownElement> elementsList = new();
 		elements = elementsList;
+		uint? previousTypeCode = null;
 		while (data.Length > 0)
 		{
 			// ZIP-316 encodes both the typecode and the length as CompactSize.
@@ -205,6 +215,25 @@ internal static class UnifiedEncoding
 				return false;
 			}
 
+			uint typeCode = (uint)typeCodeUL;
+			if (previousTypeCode is uint previous)
+			{
+				if (typeCode == previous)
+				{
+					errorCode = DecodeError.Other;
+					errorMessage = Strings.DuplicateUnifiedTypeCode;
+					return false;
+				}
+
+				if (typeCode < previous)
+				{
+					errorCode = DecodeError.Other;
+					errorMessage = Strings.UnifiedTypeCodesOutOfOrder;
+					return false;
+				}
+			}
+
+			previousTypeCode = typeCode;
 			data = data[typeCodeLength..];
 			if (!TryReadCompactSize(data.Span, out ulong keyLengthUL, out int keyLengthSize) || keyLengthUL > 0x2000000)
 			{
@@ -224,7 +253,7 @@ internal static class UnifiedEncoding
 				return false;
 			}
 
-			elementsList.Add(new UnknownElement((uint)typeCodeUL, data[..elementLength]));
+			elementsList.Add(new UnknownElement(typeCode, data[..elementLength]));
 
 			// Move on to the next receiver.
 			data = data[elementLength..];

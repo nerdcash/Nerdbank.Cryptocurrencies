@@ -69,7 +69,8 @@ public sealed class Bech32
 	/// <param name="encoded">The Bech32 characters to decode.</param>
 	/// <returns>
 	/// The length of the buffers that should be allocated to decode.
-	/// Will be <see langword="null" /> if the encoding is invalid to the point that the lengths cannot be determined.
+	/// Will be <see langword="null" /> if the encoding is invalid to the point that the lengths cannot be determined,
+	/// including when the decoded data length cannot be represented as a 32-bit integer.
 	/// A non-<see langword="null" /> result does not guarantee that the encoding is valid.
 	/// </returns>
 	public static (int Tag, int Data)? GetDecodedLength(ReadOnlySpan<char> encoded)
@@ -80,13 +81,20 @@ public sealed class Bech32
 			return null;
 		}
 
-		int dataLength = (encoded.Length - separatorIdx - 1 - ChecksumLength) * 5 / 8;
-		if (dataLength < 0)
+		// Use 64-bit arithmetic so a huge character count cannot wrap to a small decoded length.
+		long dataChars = (long)encoded.Length - separatorIdx - 1 - ChecksumLength;
+		if (dataChars < 0)
 		{
 			return null;
 		}
 
-		return (separatorIdx, dataLength);
+		long dataLength = dataChars * 5 / 8;
+		if (dataLength > int.MaxValue)
+		{
+			return null;
+		}
+
+		return (separatorIdx, (int)dataLength);
 	}
 
 	/// <summary>

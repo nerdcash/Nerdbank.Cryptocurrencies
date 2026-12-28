@@ -56,4 +56,89 @@ public class UnifiedEncodingTests
 		Assert.Equal(DecodeError.UnexpectedLength, errorCode);
 		Assert.Equal(Strings.InvalidAddressLength, errorMessage);
 	}
+
+	[Test]
+	public void TryDecode_RejectsEncodingLongerThanMaximum()
+	{
+		int maxEncodingLength = Bech32.GetEncodedLength(UnifiedEncoding.PaddingLength, UnifiedEncoding.MaxF4JumbleInputLength);
+		string hostile = "tu1" + new string('q', maxEncodingLength);
+		Assert.True(hostile.Length > maxEncodingLength);
+
+		Assert.False(UnifiedEncoding.TryDecode(hostile, out _, out _, out DecodeError? errorCode, out string? errorMessage));
+		Assert.Equal(DecodeError.UnexpectedLength, errorCode);
+		Assert.Equal(Strings.InvalidAddressLength, errorMessage);
+		Assert.False(ZcashAddress.TryDecode(hostile, out _, out _, out _));
+	}
+
+	[Test]
+	public void TryDecode_RejectsDuplicateTypeCodes()
+	{
+		string address = EncodeRawItems(
+			"tu",
+			(0x03, new byte[43]),
+			(0x03, new byte[43]));
+
+		Assert.False(UnifiedEncoding.TryDecode(address, out _, out _, out DecodeError? errorCode, out string? errorMessage));
+		Assert.Equal(DecodeError.Other, errorCode);
+		Assert.Equal(Strings.DuplicateUnifiedTypeCode, errorMessage);
+		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+
+		string viewingKey = EncodeRawItems(
+			"uview",
+			(0x03, new byte[43]),
+			(0x03, new byte[43]));
+		Assert.False(UnifiedViewingKey.TryDecode(viewingKey, out DecodeError? viewingKeyError, out string? viewingKeyMessage, out _));
+		Assert.Equal(DecodeError.Other, viewingKeyError);
+		Assert.Equal(Strings.DuplicateUnifiedTypeCode, viewingKeyMessage);
+	}
+
+	[Test]
+	public void TryDecode_RejectsOutOfOrderTypeCodes()
+	{
+		string address = EncodeRawItems(
+			"tu",
+			(0x03, new byte[43]),
+			(0x02, new byte[43]));
+
+		Assert.False(UnifiedEncoding.TryDecode(address, out _, out _, out DecodeError? errorCode, out string? errorMessage));
+		Assert.Equal(DecodeError.Other, errorCode);
+		Assert.Equal(Strings.UnifiedTypeCodesOutOfOrder, errorMessage);
+		Assert.False(ZcashAddress.TryDecode(address, out _, out _, out _));
+
+		string viewingKey = EncodeRawItems(
+			"uview",
+			(0x03, new byte[43]),
+			(0x02, new byte[43]));
+		Assert.False(UnifiedViewingKey.TryDecode(viewingKey, out DecodeError? viewingKeyError, out string? viewingKeyMessage, out _));
+		Assert.Equal(DecodeError.Other, viewingKeyError);
+		Assert.Equal(Strings.UnifiedTypeCodesOutOfOrder, viewingKeyMessage);
+	}
+
+	private static string EncodeRawItems(string humanReadablePart, params (uint TypeCode, byte[] Data)[] items)
+	{
+		int totalLength = UnifiedEncoding.PaddingLength;
+		foreach ((uint typeCode, byte[] data) in items)
+		{
+			totalLength += CompactSize.GetEncodedLength(typeCode);
+			totalLength += CompactSize.GetEncodedLength((ulong)data.Length);
+			totalLength += data.Length;
+		}
+
+		byte[] unifiedBytes = new byte[totalLength];
+		int bytesWritten = 0;
+		foreach ((uint typeCode, byte[] data) in items)
+		{
+			bytesWritten += CompactSize.Encode(typeCode, unifiedBytes.AsSpan(bytesWritten));
+			bytesWritten += CompactSize.Encode((ulong)data.Length, unifiedBytes.AsSpan(bytesWritten));
+			data.CopyTo(unifiedBytes.AsSpan(bytesWritten));
+			bytesWritten += data.Length;
+		}
+
+		bytesWritten += UnifiedEncoding.InitializePadding(humanReadablePart, unifiedBytes.AsSpan(bytesWritten, UnifiedEncoding.PaddingLength));
+		UnifiedEncoding.F4Jumble(unifiedBytes.AsSpan(0, bytesWritten));
+
+		char[] unifiedChars = new char[Bech32.GetEncodedLength(humanReadablePart.Length, unifiedBytes.Length)];
+		int finalLength = Bech32.Bech32m.Encode(humanReadablePart, unifiedBytes, unifiedChars);
+		return unifiedChars.AsSpan(0, finalLength).ToString();
+	}
 }
