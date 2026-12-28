@@ -447,7 +447,7 @@ public abstract class UnifiedAddress : ZcashAddress
 					result = null;
 					return false;
 				case UnifiedTypeCodes.ExpirationByUnixTimeTypeCode:
-					if (!UnifiedEncodingMetadata.TryDecodeExpirationDate(element.Content.Span, out DateTimeOffset expirationDate))
+					if (!UnifiedEncodingMetadata.TryDecodeExpirationTimeSeconds(element.Content.Span, out ulong expirationTimeSeconds))
 					{
 						errorCode = DecodeError.UnexpectedLength;
 						errorMessage = SharedStrings.FormatUnexpectedLength(8, element.Content.Length);
@@ -455,7 +455,7 @@ public abstract class UnifiedAddress : ZcashAddress
 						return false;
 					}
 
-					metadata = metadata with { ExpirationDate = expirationDate };
+					metadata = metadata with { ExpirationTimeSeconds = expirationTimeSeconds };
 					break;
 				case UnifiedTypeCodes.ExpirationByBlockHeightTypeCode:
 					if (!UnifiedEncodingMetadata.TryDecodeExpirationHeight(element.Content.Span, out uint expirationHeight))

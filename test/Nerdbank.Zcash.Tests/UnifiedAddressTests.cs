@@ -457,6 +457,41 @@ public class UnifiedAddressTests : TestBase
 	}
 
 	[Test]
+	[Arguments(253402300799UL)]
+	[Arguments(253402300800UL)]
+	[Arguments(ulong.MaxValue)]
+	public void MetadataEncoding_PreservesFullExpiryTimestampRange(ulong seconds)
+	{
+		ZcashAddress orchard = ZcashAddress.Decode(ValidUnifiedAddressOrchard);
+		byte[] expiry = new byte[8];
+		BitUtilities.WriteLE(seconds, expiry);
+		string address = UnifiedEncoding.EncodeItems(
+			"zu",
+			new (uint TypeCode, ReadOnlyMemory<byte> Data)[]
+			{
+				(orchard.UnifiedTypeCode, GetReceiverBytes(orchard)),
+				(UnifiedTypeCodes.ExpirationByUnixTimeTypeCode, expiry),
+			});
+
+		UnifiedAddress decoded = Assert.IsAssignableFrom<UnifiedAddress>(ZcashAddress.Decode(address));
+		Assert.Equal(seconds, decoded.Metadata.ExpirationTimeSeconds);
+		if (seconds <= 253402300799UL)
+		{
+			Assert.Equal(DateTimeOffset.FromUnixTimeSeconds((long)seconds), decoded.Metadata.ExpirationDate);
+		}
+		else
+		{
+			Assert.Null(decoded.Metadata.ExpirationDate);
+		}
+
+		UnifiedAddress reencoded = UnifiedAddress.Create(decoded.Receivers, decoded.Metadata);
+		Assert.Equal(seconds, reencoded.Metadata.ExpirationTimeSeconds);
+		Assert.True(UnifiedEncoding.TryDecode(reencoded.Address, out _, out IReadOnlyList<UnifiedEncoding.UnknownElement>? elements, out _, out _));
+		UnifiedEncoding.UnknownElement expiryElement = Assert.Single(elements, element => element.UnifiedTypeCode == UnifiedTypeCodes.ExpirationByUnixTimeTypeCode);
+		Assert.Equal(expiry, expiryElement.Content.ToArray());
+	}
+
+	[Test]
 	[Arguments(ValidSaplingAddress)]
 	[Arguments(ValidUnifiedAddressOrchard)]
 	[Arguments(ValidTransparentP2PKHAddress)]

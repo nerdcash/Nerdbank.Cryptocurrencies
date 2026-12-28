@@ -595,6 +595,36 @@ public class UnifiedViewingKeyTests : TestBase
 		Assert.False(UnifiedViewingKey.TryDecode(truncated, out _, out _, out _));
 	}
 
+	[Test]
+	[Arguments(253402300799UL)]
+	[Arguments(253402300800UL)]
+	[Arguments(ulong.MaxValue)]
+	public void Decode_PreservesFullExpiryTimestampRange(ulong seconds)
+	{
+		Zip32HDWallet wallet = new(Mnemonic, ZcashNetwork.MainNet);
+		SaplingSK saplingSK = wallet.CreateSaplingAccount();
+		UnifiedViewingKey.Full ufvk = UnifiedViewingKey.Full.Create(
+			[saplingSK.FullViewingKey],
+			new UnifiedEncodingMetadata { ExpirationTimeSeconds = seconds });
+
+		UnifiedViewingKey decoded = UnifiedViewingKey.Decode(ufvk.TextEncoding);
+		Assert.Equal(seconds, decoded.Metadata.ExpirationTimeSeconds);
+		if (seconds <= 253402300799UL)
+		{
+			Assert.Equal(DateTimeOffset.FromUnixTimeSeconds((long)seconds), decoded.Metadata.ExpirationDate);
+		}
+		else
+		{
+			Assert.Null(decoded.Metadata.ExpirationDate);
+		}
+
+		byte[] expiry = new byte[8];
+		BitUtilities.WriteLE(seconds, expiry);
+		Assert.True(UnifiedEncoding.TryDecode(decoded.TextEncoding, out _, out IReadOnlyList<UnifiedEncoding.UnknownElement>? decodedElements, out _, out _));
+		UnifiedEncoding.UnknownElement expiryElement = Assert.Single(decodedElements, element => element.UnifiedTypeCode == UnifiedTypeCodes.ExpirationByUnixTimeTypeCode);
+		Assert.Equal(expiry, expiryElement.Content.ToArray());
+	}
+
 	private static void AssertNoOutgoingKey(UnifiedViewingKey uivk)
 	{
 		Assert.StartsWith("uivk1", uivk.TextEncoding);

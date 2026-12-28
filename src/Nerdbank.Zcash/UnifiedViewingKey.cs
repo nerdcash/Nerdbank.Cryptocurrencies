@@ -193,7 +193,7 @@ public abstract class UnifiedViewingKey : IEnumerable<IIncomingViewingKey>, IInc
 					key = null;
 					return false;
 				case UnifiedTypeCodes.ExpirationByUnixTimeTypeCode:
-					if (!UnifiedEncodingMetadata.TryDecodeExpirationDate(element.Content.Span, out DateTimeOffset expirationDate))
+					if (!UnifiedEncodingMetadata.TryDecodeExpirationTimeSeconds(element.Content.Span, out ulong expirationTimeSeconds))
 					{
 						decodeError = DecodeError.UnexpectedLength;
 						errorMessage = SharedStrings.FormatUnexpectedLength(8, element.Content.Length);
@@ -201,7 +201,7 @@ public abstract class UnifiedViewingKey : IEnumerable<IIncomingViewingKey>, IInc
 						return false;
 					}
 
-					metadata = metadata with { ExpirationDate = expirationDate };
+					metadata = metadata with { ExpirationTimeSeconds = expirationTimeSeconds };
 					break;
 				case UnifiedTypeCodes.ExpirationByBlockHeightTypeCode:
 					if (!UnifiedEncodingMetadata.TryDecodeExpirationHeight(element.Content.Span, out uint expirationHeight))
