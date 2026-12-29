@@ -319,14 +319,11 @@ class _UniffiHelpers
 	public static void RustCallWithError<E>(CallStatusErrorHandler<E> errorHandler, RustCallAction callback)
 		where E : UniffiException
 	{
-		_UniffiHelpers.RustCallWithError(
-			errorHandler,
-			(ref UniffiRustCallStatus status) =>
-			{
-				callback(ref status);
-				return 0;
-			}
-		);
+		_UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) =>
+		{
+			callback(ref status);
+			return 0;
+		});
 	}
 
 	// Call a rust function that returns a plain value
@@ -3302,19 +3299,17 @@ internal static class LightWalletMethods
 	)
 	{
 		return FfiConverterByteArray.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_add_account(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterString.INSTANCE.Lower(@name),
-						FfiConverterByteArray.INSTANCE.Lower(@seed),
-						FfiConverterUInt32.INSTANCE.Lower(@accountIndex),
-						FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
-						FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_add_account(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterString.INSTANCE.Lower(@name),
+					FfiConverterByteArray.INSTANCE.Lower(@seed),
+					FfiConverterUInt32.INSTANCE.Lower(@accountIndex),
+					FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
+					FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3323,15 +3318,13 @@ internal static class LightWalletMethods
 	public static string AddDiversifier(DbInit @config, byte[] @accountId, byte[] @diversifierIndex)
 	{
 		return FfiConverterString.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_add_diversifier(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						FfiConverterByteArray.INSTANCE.Lower(@diversifierIndex),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_add_diversifier(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					FfiConverterByteArray.INSTANCE.Lower(@diversifierIndex),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3339,10 +3332,8 @@ internal static class LightWalletMethods
 	/// <exception cref="LightWalletException"></exception>
 	public static void Cancel(uint @id)
 	{
-		_UniffiHelpers.RustCallWithError(
-			FfiConverterTypeLightWalletError.INSTANCE,
-			(ref UniffiRustCallStatus _status) =>
-				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_cancel(FfiConverterUInt32.INSTANCE.Lower(@id), ref _status)
+		_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+			_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_cancel(FfiConverterUInt32.INSTANCE.Lower(@id), ref _status)
 		);
 	}
 
@@ -3350,10 +3341,8 @@ internal static class LightWalletMethods
 	public static bool DisconnectServer(string @uri)
 	{
 		return FfiConverterBoolean.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_disconnect_server(FfiConverterString.INSTANCE.Lower(@uri), ref _status)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_disconnect_server(FfiConverterString.INSTANCE.Lower(@uri), ref _status)
 			)
 		);
 	}
@@ -3362,10 +3351,8 @@ internal static class LightWalletMethods
 	public static AccountInfo[] GetAccounts(DbInit @config)
 	{
 		return FfiConverterSequenceTypeAccountInfo.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_accounts(FfiConverterTypeDbInit.INSTANCE.Lower(@config), ref _status)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_accounts(FfiConverterTypeDbInit.INSTANCE.Lower(@config), ref _status)
 			)
 		);
 	}
@@ -3377,13 +3364,11 @@ internal static class LightWalletMethods
 	public static uint? GetBirthdayHeight(DbInit @config)
 	{
 		return FfiConverterOptionalUInt32.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_birthday_height(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_birthday_height(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3392,14 +3377,12 @@ internal static class LightWalletMethods
 	public static BirthdayHeights GetBirthdayHeights(DbInit @config, byte[] @accountId)
 	{
 		return FfiConverterTypeBirthdayHeights.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_birthday_heights(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_birthday_heights(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3408,14 +3391,12 @@ internal static class LightWalletMethods
 	public static uint GetBlockHeight(string @uri, CancellationSource? @cancellation)
 	{
 		return FfiConverterUInt32.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_block_height(
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_block_height(
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3428,15 +3409,13 @@ internal static class LightWalletMethods
 	public static Transaction[] GetIncomingPayments(DbInit @config, string @address, uint @startingBlock)
 	{
 		return FfiConverterSequenceTypeTransaction.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_incoming_payments(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@address),
-						FfiConverterUInt32.INSTANCE.Lower(@startingBlock),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_incoming_payments(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@address),
+					FfiConverterUInt32.INSTANCE.Lower(@startingBlock),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3445,13 +3424,8 @@ internal static class LightWalletMethods
 	public static uint? GetSyncHeight(DbInit @config)
 	{
 		return FfiConverterOptionalUInt32.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_sync_height(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_sync_height(FfiConverterTypeDbInit.INSTANCE.Lower(@config), ref _status)
 			)
 		);
 	}
@@ -3460,15 +3434,13 @@ internal static class LightWalletMethods
 	public static Transaction[] GetTransactions(DbInit @config, byte[] @accountId, uint @startingBlock)
 	{
 		return FfiConverterSequenceTypeTransaction.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_transactions(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						FfiConverterUInt32.INSTANCE.Lower(@startingBlock),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_transactions(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					FfiConverterUInt32.INSTANCE.Lower(@startingBlock),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3477,14 +3449,12 @@ internal static class LightWalletMethods
 	public static TransparentNote[] GetUnshieldedUtxos(DbInit @config, byte[] @accountId)
 	{
 		return FfiConverterSequenceTypeTransparentNote.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_unshielded_utxos(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_unshielded_utxos(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3493,14 +3463,12 @@ internal static class LightWalletMethods
 	public static UserBalances GetUserBalances(DbInit @config, byte[] @accountId)
 	{
 		return FfiConverterTypeUserBalances.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_user_balances(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_get_user_balances(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3517,19 +3485,17 @@ internal static class LightWalletMethods
 	)
 	{
 		return FfiConverterByteArray.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_import_account_ufvk(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterString.INSTANCE.Lower(@name),
-						FfiConverterString.INSTANCE.Lower(@ufvk),
-						FfiConverterBoolean.INSTANCE.Lower(@spendingKeyAvailable),
-						FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
-						FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_import_account_ufvk(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterString.INSTANCE.Lower(@name),
+					FfiConverterString.INSTANCE.Lower(@ufvk),
+					FfiConverterBoolean.INSTANCE.Lower(@spendingKeyAvailable),
+					FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
+					FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3545,18 +3511,16 @@ internal static class LightWalletMethods
 	)
 	{
 		return FfiConverterByteArray.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_import_account_uivk(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterString.INSTANCE.Lower(@name),
-						FfiConverterString.INSTANCE.Lower(@uivk),
-						FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
-						FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_import_account_uivk(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterString.INSTANCE.Lower(@name),
+					FfiConverterString.INSTANCE.Lower(@uivk),
+					FfiConverterOptionalUInt32.INSTANCE.Lower(@birthdayHeight),
+					FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3564,10 +3528,8 @@ internal static class LightWalletMethods
 	/// <exception cref="LightWalletException"></exception>
 	public static void Init(DbInit @config)
 	{
-		_UniffiHelpers.RustCallWithError(
-			FfiConverterTypeLightWalletError.INSTANCE,
-			(ref UniffiRustCallStatus _status) =>
-				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_init(FfiConverterTypeDbInit.INSTANCE.Lower(@config), ref _status)
+		_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+			_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_init(FfiConverterTypeDbInit.INSTANCE.Lower(@config), ref _status)
 		);
 	}
 
@@ -3580,14 +3542,12 @@ internal static class LightWalletMethods
 	public static bool NoteSpendingKey(DbInit @config, byte[] @accountId)
 	{
 		return FfiConverterBoolean.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_note_spending_key(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_note_spending_key(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3596,16 +3556,14 @@ internal static class LightWalletMethods
 	public static SendTransactionResult[] Send(DbInit @config, string @uri, byte[] @usk, TransactionSendDetail[] @sendDetails)
 	{
 		return FfiConverterSequenceTypeSendTransactionResult.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_send(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterByteArray.INSTANCE.Lower(@usk),
-						FfiConverterSequenceTypeTransactionSendDetail.INSTANCE.Lower(@sendDetails),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_send(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterByteArray.INSTANCE.Lower(@usk),
+					FfiConverterSequenceTypeTransactionSendDetail.INSTANCE.Lower(@sendDetails),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3622,19 +3580,17 @@ internal static class LightWalletMethods
 	)
 	{
 		return FfiConverterSequenceTypeSendTransactionResult.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_shield(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterByteArray.INSTANCE.Lower(@accountId),
-						FfiConverterByteArray.INSTANCE.Lower(@usk),
-						FfiConverterOptionalString.INSTANCE.Lower(@address),
-						FfiConverterUInt64.INSTANCE.Lower(@shieldingThreshold),
-						FfiConverterOptionalByteArray.INSTANCE.Lower(@memo),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_shield(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterByteArray.INSTANCE.Lower(@accountId),
+					FfiConverterByteArray.INSTANCE.Lower(@usk),
+					FfiConverterOptionalString.INSTANCE.Lower(@address),
+					FfiConverterUInt64.INSTANCE.Lower(@shieldingThreshold),
+					FfiConverterOptionalByteArray.INSTANCE.Lower(@memo),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3646,15 +3602,13 @@ internal static class LightWalletMethods
 	public static SendDetails SimulateSend(DbInit @config, string @ufvk, TransactionSendDetail[] @sendDetails)
 	{
 		return FfiConverterTypeSendDetails.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_simulate_send(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@ufvk),
-						FfiConverterSequenceTypeTransactionSendDetail.INSTANCE.Lower(@sendDetails),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_simulate_send(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@ufvk),
+					FfiConverterSequenceTypeTransactionSendDetail.INSTANCE.Lower(@sendDetails),
+					ref _status
+				)
 			)
 		);
 	}
@@ -3678,18 +3632,16 @@ internal static class LightWalletMethods
 	)
 	{
 		return FfiConverterTypeSyncUpdateData.INSTANCE.Lift(
-			_UniffiHelpers.RustCallWithError(
-				FfiConverterTypeLightWalletError.INSTANCE,
-				(ref UniffiRustCallStatus _status) =>
-					_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_sync(
-						FfiConverterTypeDbInit.INSTANCE.Lower(@config),
-						FfiConverterString.INSTANCE.Lower(@uri),
-						FfiConverterOptionalTypeSyncUpdate.INSTANCE.Lower(@progress),
-						FfiConverterBoolean.INSTANCE.Lower(@continually),
-						FfiConverterBoolean.INSTANCE.Lower(@skipSandblastTrialDecryption),
-						FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
-						ref _status
-					)
+			_UniffiHelpers.RustCallWithError(FfiConverterTypeLightWalletError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+				_UniFFILib.uniffi_nerdbank_zcash_rust_fn_func_sync(
+					FfiConverterTypeDbInit.INSTANCE.Lower(@config),
+					FfiConverterString.INSTANCE.Lower(@uri),
+					FfiConverterOptionalTypeSyncUpdate.INSTANCE.Lower(@progress),
+					FfiConverterBoolean.INSTANCE.Lower(@continually),
+					FfiConverterBoolean.INSTANCE.Lower(@skipSandblastTrialDecryption),
+					FfiConverterOptionalTypeCancellationSource.INSTANCE.Lower(@cancellation),
+					ref _status
+				)
 			)
 		);
 	}
